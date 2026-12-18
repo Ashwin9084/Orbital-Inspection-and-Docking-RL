@@ -197,7 +197,7 @@ def test_allaround_curriculum():
     b = env.unwrapped
     assert b.guide_obs and b.keep_out and b.progress_mode == "around"
     assert round(np.degrees(b.spawn_min)) == 0 and round(np.degrees(b.spawn_cone)) == 180
-    assert b.spawn_dist == (5.0, 8.0) and np.isclose(b.dock_pos_tol, 0.3)     # close in, lenient
+    assert b.spawn_dist == (5.0, 8.0) and np.isclose(b.dock_pos_tol, 0.5) and np.isclose(b.dock_speed, 0.15)
     cur = env
     while not hasattr(cur, "set_difficulty"):
         cur = cur.env

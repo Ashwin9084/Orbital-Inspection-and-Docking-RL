@@ -160,7 +160,7 @@ def make_flyaround_curriculum(render_mode=None, step: float = 0.1, threshold: fl
 
 
 def make_allaround_curriculum(render_mode=None, step: float = 0.1, threshold: float = 0.5, window: int = 30,
-                              demote_below: float = 0.2, **env_kwargs):
+                              demote_below: float = 0.2, easy=None, **env_kwargs):
     """Entry point for Docking6DoFAllAround-v0: learn the fly-around and docking together, from scratch.
 
     Starts come from anywhere around the target (0-180 deg off the port axis) from the very first
@@ -174,4 +174,9 @@ def make_allaround_curriculum(render_mode=None, step: float = 0.1, threshold: fl
     kw = {"spawn_min_deg": 0.0, "spawn_cone_deg": 180.0, "keep_out": True, "rule_zone": 10.0,
           "progress_mode": "around", "guide_obs": True, **env_kwargs}
     env = Docking6dofEnv(render_mode=render_mode, **kw)
-    return Docking6Curriculum(env, step, threshold, window, demote_below, easy={"spawn_dist": (5.0, 8.0)})
+    # Easy end: 5-8 m, and docking lenient enough that a beginner's arrival counts. With the docking
+    # curriculum's 5 cm/s, the first run reached the port from all round (following the arrow) but at
+    # ~11 cm/s, so it never docked, never saw the +20 and never promoted. 15 cm/s / 50 cm / 20 deg here.
+    easy = {"spawn_dist": (5.0, 8.0), "dock_speed": 0.15, "dock_pos_tol": 0.5, "dock_att": np.radians(20.0),
+            **(easy or {})}
+    return Docking6Curriculum(env, step, threshold, window, demote_below, easy=easy)
