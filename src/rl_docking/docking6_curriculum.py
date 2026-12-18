@@ -34,8 +34,9 @@ EASY = {"spawn_dist": (1.0, 3.0), "dock_pos_tol": 0.3, "dock_speed": 0.05,
 
 class Docking6Curriculum(gym.Wrapper):
     def __init__(self, env: gym.Env, step: float = 0.1, threshold: float = 0.5, window: int = 30,
-                 demote_below: float = 0.2):
+                 demote_below: float = 0.2, easy=None):
         super().__init__(env)
+        self.easy = {**EASY, **(easy or {})}                     # e.g. starts further out (see below)
         base = env.unwrapped
         self.hard = {k: (tuple(getattr(base, k)) if k == "spawn_dist" else getattr(base, k)) for k in EASY}
         self.step_size, self.threshold, self.demote_below = step, threshold, demote_below
@@ -47,7 +48,7 @@ class Docking6Curriculum(gym.Wrapper):
         self.d = min(self.d_max, max(0.0, round(d, 6)))
         mix = lambda easy, hard: easy + self.d * (hard - easy)
         base = self.env.unwrapped
-        for k, easy in EASY.items():
+        for k, easy in self.easy.items():
             if k == "spawn_dist":
                 base.spawn_dist = tuple(mix(e, h) for e, h in zip(easy, self.hard[k]))
             else:
@@ -156,3 +157,21 @@ def make_flyaround_curriculum(render_mode=None, step: float = 0.1, threshold: fl
                               demote_below=demote_below)
     cur.set_difficulty(start_d)        # start_d = 1: skip the docking phase (e.g. from a trained docking agent)
     return cur
+
+
+def make_allaround_curriculum(render_mode=None, step: float = 0.1, threshold: float = 0.5, window: int = 30,
+                              demote_below: float = 0.2, **env_kwargs):
+    """Entry point for Docking6DoFAllAround-v0: learn the fly-around and docking together, from scratch.
+
+    Starts come from anywhere around the target (0-180 deg off the port axis) from the very first
+    episode, as in SCoCaT's full-sphere spawning; only the distance (5-8 m -> the env's 10-30 m), the
+    docking tolerances and CaT are ramped, as in the docking curriculum. Not 1-3 m like that one: behind
+    the port, 1-3 m is inside the target. The policy should see the safe-path direction (guide_obs).
+
+    Why (earlier runs): fine-tuning a docking policy flew it straight at the port, through the target,
+    and from behind it backed off to the free resting spot and waited there. Defaults below; each can
+    be overridden."""
+    kw = {"spawn_min_deg": 0.0, "spawn_cone_deg": 180.0, "keep_out": True, "rule_zone": 10.0,
+          "progress_mode": "around", "guide_obs": True, **env_kwargs}
+    env = Docking6dofEnv(render_mode=render_mode, **kw)
+    return Docking6Curriculum(env, step, threshold, window, demote_below, easy={"spawn_dist": (5.0, 8.0)})

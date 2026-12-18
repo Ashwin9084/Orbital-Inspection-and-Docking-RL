@@ -67,7 +67,8 @@ class Docking6dofEnv(gym.Env):
         progress_mode: str = "straight",   # "around": measure progress along the safe path around the target
         keep_r: float = 3.0,               # [m] keep-out ball for "around": clears the cube corner (1.73 m)
                                    #     plus the chaser's reach (0.76 m)   
-    
+        guide_obs: bool = False,
+        w_time: float = 0.0
     ):
         super().__init__()
         self.render_mode = render_mode
@@ -82,13 +83,17 @@ class Docking6dofEnv(gym.Env):
         self.target_spin = target_spin
         self.moving = target_spin > 0
         self.pos_scale, self.vel_scale = pos_scale, vel_scale
+        self.guide_obs = guide_obs
+        self.w_time = w_time
+        
+
         
         # 6 actions: force (3) then torque (3), both in the CHASER body frame, in [-1, 1]
         self.action_space = spaces.Box(-1.0, 1.0, shape=(6,), dtype=np.float32)
         # obs: position (3) + velocity (3) + direction (3) + log-distance (1)  [translation, "rich"]
         #      + attitude error, canonical quaternion (4) + relative spin (3)   [attitude]
         #      + target spin seen from the chaser (3), moving target only
-        n_obs = 17 + (3 if self.moving else 0)
+        n_obs = 17 + (3 if self.moving else 0) + (3 if self.guide_obs else 0)
         self.observation_space = spaces.Box(-np.inf, np.inf, shape=(n_obs,), dtype=np.float32)
         self.steps = 0
         
@@ -148,6 +153,9 @@ class Docking6dofEnv(gym.Env):
                  self._att_error(), self._omega_rel() / OMEGA_SCALE]
         if self.moving:
             parts.append(self._omega_t_in_chaser() / OMEGA_SCALE)
+            
+        if self.guide_obs:
+            parts.append(self._safe_dir(r_g))
         return np.concatenate(parts).astype(np.float32)
 
     def _hits_body(self, r_g):  # r_g kept for the call site; the check uses the chaser's centre
@@ -167,6 +175,8 @@ class Docking6dofEnv(gym.Env):
         beside = np.linalg.norm(c - ahead * s.target_port_axis)
         face_on = ahead > np.abs(s.target_port_body).max() and beside < s.target_half.min()
         return bool(gap < reach and not face_on)
+
+
 
 
     ### step 1 towards inspection
@@ -216,6 +226,58 @@ class Docking6dofEnv(gym.Env):
     # a helper used in BOTH reset() and step()
     def _progress_dist(self, r_g):
         return self._around_dist(r_g) if self.progress_mode == "around" else float(np.linalg.norm(r_g))
+    
+    def _safe_dir(self, r_g):
+        """Unit vector, in the goal frame, along the shortest safe path to the port.
+
+        The same route as _around_dist: round the keep-out ball (radius self.keep_r around the target's
+        centre) to the entry point on the port axis, then straight in. The policy sees where "around" is,
+        instead of having to work it out from the port's direction (AFRL inspection papers do the same:
+        their observation includes the direction to the largest unseen part of the target).
+        """
+        centre = -att.quat_to_matrix(Q_DOCK).T @ self.sim.target_port_body    # (1, 0, 0) for our cube
+        r = self.keep_r
+        entry = centre + np.array([-r, 0.0, 0.0])                             # on the ball, on the port axis
+        dist = np.linalg.norm(r_g)
+
+        # 1) Final approach (closer than the entry point): straight at the port.
+        if dist <= np.linalg.norm(entry):
+            return -r_g / max(dist, 1e-9)
+
+        # Work relative to the ball's centre: p = towards the chaser, e = towards the entry point.
+        p, e = r_g - centre, entry - centre
+        dp = np.linalg.norm(p)
+        p_hat, e_hat = p / dp, e / np.linalg.norm(e)
+
+        # w: the "go round" direction. Perpendicular to p_hat, in the plane of the chaser, the centre and
+        # the entry point, on the entry point's side (Gram-Schmidt: e_hat minus its part along p_hat).
+        w = e_hat - (e_hat @ p_hat) * p_hat
+        if np.linalg.norm(w) < 1e-6:
+            # Exactly behind on the axis: every way round is equally short, so pick one, consistently.
+            w = np.cross(p_hat, [0.0, 0.0, 1.0])
+            if np.linalg.norm(w) < 1e-6:
+                w = np.cross(p_hat, [0.0, 1.0, 0.0])
+        w = w / np.linalg.norm(w)
+
+        # 2) Inside the ball (too close to the target): slide round its surface, towards the entry side.
+        if dp <= r:
+            return w
+
+        # 3) Can the chaser see the entry point past the ball? Same test as _around_dist (a_e = 0 here,
+        #    because the entry point is on the ball). Yes: fly straight to the entry point.
+        phi = np.arccos(np.clip(p_hat @ e_hat, -1.0, 1.0))
+        a_p = np.arccos(r / dp)                       # angle at the centre between p and the tangent point
+        if phi <= a_p:
+            v = entry - r_g
+            return v / np.linalg.norm(v)
+
+        # 4) Blocked: aim at the tangent point, where a line from the chaser just touches the ball,
+        #    turned a_p from p_hat towards w. Flying there is the first straight leg of the safe path.
+        tangent = centre + r * (np.cos(a_p) * p_hat + np.sin(a_p) * w)
+        v = tangent - r_g 
+        
+        return v / np.linalg.norm(v)
+
     # ------------------------------------------------------------------ reset
     def _random_axis(self):
         a = self.np_random.normal(size=3)
@@ -261,7 +323,8 @@ class Docking6dofEnv(gym.Env):
         self.prev_dist = self._progress_dist(r_g)                        # for the progress terms
         self.prev_err = att.attitude_error_angle(att.IDENTITY, self._att_error())
         return self._obs(), {}
-
+    
+    
     # ------------------------------------------------------------------ step (stage 1: physics only)
     def step(self, action):
         a = np.clip(np.asarray(action, dtype=np.float64), -1.0, 1.0)   # never trust the agent
@@ -319,7 +382,10 @@ class Docking6dofEnv(gym.Env):
             terminal = -self.r_oob
         else:
             terminal = 0.0
-        reward = float(progress + att_progress + fuel_pen + torque_pen + terminal)
+            
+        ## time penalty
+        time_pen = -self.w_time
+        reward = float(progress + att_progress + fuel_pen + torque_pen + time_pen + terminal)
         terminated = success or crash or out_of_bounds
         truncated = (self.steps >= self.max_steps) and not terminated
 

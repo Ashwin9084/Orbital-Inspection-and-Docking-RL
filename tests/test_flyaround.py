@@ -166,3 +166,46 @@ def test_close_in_starts_do_not_touch_the_target():
         base.reset(seed=k)
         _, _, term, _, info = base.step(np.zeros(6))
         assert not info["crash"]
+
+
+def test_safe_dir_follows_the_around_path():
+    env = Docking6dofEnv(progress_mode="around", guide_obs=True)
+    env.reset(seed=0)
+    assert env.observation_space.shape == (20,)
+    for start in ([21.0, 0.0, 0.0], [1.0, 15.0, 0.0], [6.0, 0.0, 8.0], [-15.0, 6.0, 0.0], [5.0, 0.2, 0.0]):
+        x, n, closest = np.array(start), 0, 1e9
+        while np.linalg.norm(x) > 0.05 and n < 20000:
+            d = env._safe_dir(x)
+            assert np.isclose(np.linalg.norm(d), 1.0)
+            x, n = x + 0.02 * d, n + 1
+            if np.linalg.norm(x) > 2.0:                                   # before the final straight leg
+                closest = min(closest, np.linalg.norm(x - CENTRE))
+        assert np.linalg.norm(x) <= 0.05                                  # reached the port
+        assert closest >= env.keep_r - 0.05                               # never inside the keep-out ball
+        assert abs(n * 0.02 - env._around_dist(np.array(start))) < 0.3    # same route as the progress reward
+
+
+def test_time_cost_off_by_default():
+    a, b = Docking6dofEnv(), Docking6dofEnv(w_time=0.003)
+    a.reset(seed=1), b.reset(seed=1)
+    assert np.isclose(b.step(np.zeros(6))[1] - a.step(np.zeros(6))[1], -0.003)
+    assert Docking6dofEnv().observation_space.shape == (17,)
+
+
+def test_allaround_curriculum():
+    env = make_env("Docking6DoFAllAround-v0", w_time=0.003)
+    b = env.unwrapped
+    assert b.guide_obs and b.keep_out and b.progress_mode == "around"
+    assert round(np.degrees(b.spawn_min)) == 0 and round(np.degrees(b.spawn_cone)) == 180
+    assert b.spawn_dist == (5.0, 8.0) and np.isclose(b.dock_pos_tol, 0.3)     # close in, lenient
+    cur = env
+    while not hasattr(cur, "set_difficulty"):
+        cur = cur.env
+    cur.set_difficulty(1.0)
+    assert b.spawn_dist == (10.0, 30.0) and np.isclose(b.dock_pos_tol, 0.1)   # the real task, all around
+    angles = []
+    for k in range(200):
+        env.reset(seed=k)
+        rg = b._rel_port()[0]
+        angles.append(np.degrees(np.arccos(-rg[0] / np.linalg.norm(rg))))
+    assert min(angles) < 20 and max(angles) > 160                            # front to behind

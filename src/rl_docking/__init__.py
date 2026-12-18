@@ -21,3 +21,7 @@ if "Docking6DoFCurriculum-v0" not in gym.registry:
 if "Docking6DoFFlyAround-v0" not in gym.registry:
     # docking curriculum first, then the starts swing round to behind the target (training only)
     gym.register(id="Docking6DoFFlyAround-v0", entry_point="rl_docking.docking6_curriculum:make_flyaround_curriculum")
+
+if "Docking6DoFAllAround-v0" not in gym.registry:
+    # starts from anywhere around the target from the first episode; distance and tolerances ramped (training only)
+    gym.register(id="Docking6DoFAllAround-v0", entry_point="rl_docking.docking6_curriculum:make_allaround_curriculum")
