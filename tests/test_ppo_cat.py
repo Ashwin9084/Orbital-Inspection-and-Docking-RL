@@ -87,3 +87,22 @@ def test_success_critic_off_keeps_old_checkpoints_and_on_trains_it():
     logs = ppo_update(on, r, adv, ret, cfg, s_ret)
     assert "s_value_loss" in logs
     assert any(not torch.equal(b, p) for b, p in zip(before, on.success_critic.parameters()))
+
+
+def test_scocat_can_start_from_cat_weights(tmp_path):
+    """A SCoCaT agent loads a CaT agent's policy and value network; only its success critic stays fresh."""
+    import torch
+    from rl_docking.algos.ppo import PPOAgent, load_init
+    cfg = {"hidden": 64, "n_layers": 2, "lr": 3e-4, "success_critic": False}
+    cat = PPOAgent(5, 2, cfg, "cpu")
+    torch.save(cat.state_dict(), tmp_path / "cat.pt")
+    sco = PPOAgent(5, 2, {**cfg, "success_critic": True}, "cpu")
+    missing = load_init(sco, tmp_path / "cat.pt")
+    assert missing and all(k.startswith("success_critic.") for k in missing)
+    for k, v in cat.state_dict().items():
+        assert torch.equal(sco.state_dict()[k], v)
+    # the other way round (or a different network) is refused
+    torch.save(sco.state_dict(), tmp_path / "sco.pt")
+    import pytest
+    with pytest.raises(RuntimeError):
+        load_init(PPOAgent(6, 2, cfg, "cpu"), tmp_path / "cat.pt")

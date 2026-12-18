@@ -247,6 +247,18 @@ def ppo_update(agent, r: Rollout, advantages, returns, cfg, s_returns=None) -> d
     return {k: float(np.mean(v)) for k, v in logs.items()}
 
 
+def load_init(agent, path, device="cpu"):
+    """Load a trained agent's weights as the starting point. Everything must match, except that a
+    SCoCaT agent may start from a CaT or PPO agent, which has no success critic: that network then
+    keeps its fresh random weights and learns from the first updates (the policy already docks, so it
+    sees successes at once; from scratch it sees none for millions of steps)."""
+    missing, unexpected = agent.load_state_dict(torch.load(path, map_location=device), strict=False)
+    bad = [k for k in missing if not k.startswith("success_critic.")] + list(unexpected)
+    if bad:
+        raise RuntimeError(f"weights in {path} do not fit this agent: {bad}")
+    return missing
+
+
 def train(run):
     cfg = run.cfg
     n_envs, n_steps = cfg["num_envs"], cfg["num_steps"]
@@ -257,7 +269,7 @@ def train(run):
     if cfg.get("init_from"):
         # start from a trained agent (same observation, action and network sizes), e.g. a docking
         # policy that then learns to fly around; the optimiser state starts fresh
-        agent.load_state_dict(torch.load(cfg["init_from"], map_location=run.device))
+        load_init(agent, cfg["init_from"], run.device)
         print("initial weights from", cfg["init_from"], flush=True)
     if cfg.get("init_std"):
         # reset the exploration noise (a trained agent explores very little), e.g. 0.4 to search for
