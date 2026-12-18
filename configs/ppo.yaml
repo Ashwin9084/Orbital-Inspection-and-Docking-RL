@@ -1,0 +1,28 @@
+# PPO with the curriculum (training starts 1-3 m away with a lenient dock and moves out to the real
+# 10-30 m task as the agent succeeds). Evaluation always uses the real task. No approach rules.
+# Tumbling target: --set tag=ppo_tumble "env_kwargs={target_spin: 0.005}" "eval_env_kwargs={target_spin: 0.005}"
+algo: ppo
+env_id: Docking6DoFCurriculum-v0
+eval_env_id: Docking6DoF-v0
+tag: ppo
+env_kwargs: {}
+eval_env_kwargs: {}
+total_steps: 3000000
+eval_every: 65536
+eval_episodes: 10
+
+gamma: 0.995
+gae_lambda: 0.95
+num_envs: 8
+num_steps: 1024
+update_epochs: 10
+num_minibatches: 32
+hidden: 64
+n_layers: 2
+lr: 0.0003
+anneal_lr: true
+clip_coef: 0.2
+ent_coef: 0.0
+vf_coef: 0.5
+max_grad_norm: 0.5
+norm_adv: true
