@@ -63,6 +63,11 @@ class Docking6dofEnv(gym.Env):
         keep_out: bool = False,               # True: touching the target's body anywhere but the port is a crash
         rule_zone: float = None,              # [m] cone + glide slope only apply in front of the port and
                                               # closer than this; None = everywhere (the original rules)
+    
+        progress_mode: str = "straight",   # "around": measure progress along the safe path around the target
+        keep_r: float = 3.0,               # [m] keep-out ball for "around": clears the cube corner (1.73 m)
+                                   #     plus the chaser's reach (0.76 m)   
+    
     ):
         super().__init__()
         self.render_mode = render_mode
@@ -99,6 +104,7 @@ class Docking6dofEnv(gym.Env):
         self.cat_p_max, self.cat_full_at = cat_p_max, cat_full_at
         self.cat_min_p, self.cat_margin = cat_min_p, cat_margin     
         
+        self.progress_mode, self.keep_r = progress_mode, keep_r
         
     def _goal_quat(self):
         return att.quat_mul(self.sim.q_t, Q_DOCK) ## THIS IS THE GOAL
@@ -162,6 +168,54 @@ class Docking6dofEnv(gym.Env):
         face_on = ahead > np.abs(s.target_port_body).max() and beside < s.target_half.min()
         return bool(gap < reach and not face_on)
 
+
+    ### step 1 towards inspection
+    def _around_dist(self, r_g):
+        """Length of the shortest safe path from the chaser's port to the target's port, in the goal frame.
+
+            The target (a 2 m cube plus room for the chaser) is treated as a keep-out ball of radius
+            self.keep_r around its centre. The path must go around that ball to an ENTRY point on the
+            port axis, r out in front of the target's centre, then straight in to the port.
+            In front of the port, close in, it is just the straight-line distance (unchanged reward).
+        """
+        centre = -att.quat_to_matrix(Q_DOCK).T @ self.sim.target_port_body
+        r = self.keep_r  ## keep our radius
+        
+        entry = centre + np.array([-r, 0.0, 0.0])
+        d_entry = np.linalg.norm(entry)                      # straight distance entry -> port
+
+
+        # 1) Final approach: closer to the port than the entry point -> straight-line distance,
+        #    exactly the progress term you have now (so docking behaviour does not change).
+        if np.linalg.norm(r_g) <= d_entry:
+            return float(np.linalg.norm(r_g))
+
+        # 2) Otherwise: shortest path from the chaser to the entry point that does not cut through
+        #    the ball. Work relative to the ball's centre.
+        p, e = r_g - centre, entry - centre
+        # If the chaser is inside the ball (it is about to hit the target, or grazing it), treat it as
+        # on the surface: no tangent segment. arccos would otherwise get a value > 1.
+        dp, de = max(np.linalg.norm(p), r), max(np.linalg.norm(e), r)
+
+        # phi: angle at the centre between "towards the chaser" and "towards the entry point".
+        phi = np.arccos(np.clip(p @ e / (np.linalg.norm(p) * np.linalg.norm(e)), -1.0, 1.0))
+        # a_p, a_e: angle at the centre between a point and where its tangent line touches the ball
+        # (right triangle: centre - point - touch point, with the right angle at the touch point).
+        a_p, a_e = np.arccos(r / dp), np.arccos(r / de)      # a_e = 0: the entry point is ON the ball
+
+        if phi <= a_p + a_e:
+            # The straight line to the entry point clears the ball: just fly straight there.
+            wrap = np.linalg.norm(r_g - entry)
+        else:
+            # Blocked: tangent from the chaser to the ball + arc along the ball + tangent to the entry
+            # point (zero here). The classic "string pulled tight around a ball" length.
+            wrap = np.sqrt(dp**2 - r**2) + np.sqrt(de**2 - r**2) + r * (phi - a_p - a_e)
+
+        return float(wrap + d_entry)                         # + the straight final leg entry -> port
+
+    # a helper used in BOTH reset() and step()
+    def _progress_dist(self, r_g):
+        return self._around_dist(r_g) if self.progress_mode == "around" else float(np.linalg.norm(r_g))
     # ------------------------------------------------------------------ reset
     def _random_axis(self):
         a = self.np_random.normal(size=3)
@@ -204,7 +258,7 @@ class Docking6dofEnv(gym.Env):
         self.steps = 0
         self.fuel = 0.0
         r_g, _ = self._rel_port()
-        self.prev_dist = np.linalg.norm(r_g)                          # for the progress terms
+        self.prev_dist = self._progress_dist(r_g)                        # for the progress terms
         self.prev_err = att.attitude_error_angle(att.IDENTITY, self._att_error())
         return self._obs(), {}
 
@@ -247,10 +301,12 @@ class Docking6dofEnv(gym.Env):
         
         # ---- reward ---------------------------------------------------------------------
         # ① translation progress (your 3-DoF term): telescopes, so it cannot be farmed
-        progress = self.w_progress * (self.prev_dist - dist) / self.pos_scale
+        d_prog = self._progress_dist(r_g)
+    
+        progress = self.w_progress * (self.prev_dist - d_prog) / self.pos_scale
         # ② attitude progress (your pointing term): telescopes too
         att_progress = self.w_att * (self.prev_err - err)
-        self.prev_dist, self.prev_err = dist, err
+        self.prev_dist, self.prev_err = d_prog, err
         # ③ fuel and torque costs
         fuel_pen = -self.w_fuel * np.linalg.norm(a[:3])
         torque_pen = -self.w_torque * np.abs(a[3:]).sum()

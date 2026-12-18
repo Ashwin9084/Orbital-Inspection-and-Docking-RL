@@ -250,9 +250,21 @@ def ppo_update(agent, r: Rollout, advantages, returns, cfg, s_returns=None) -> d
 def train(run):
     cfg = run.cfg
     n_envs, n_steps = cfg["num_envs"], cfg["num_steps"]
-    envs = make_vec_env(cfg["env_id"], n_envs, seed=run.seed, **cfg.get("env_kwargs", {}))
+    envs = make_vec_env(cfg["env_id"], n_envs, seed=run.seed, asynchronous=cfg.get("async_envs", False),
+                        **cfg.get("env_kwargs", {}))
     obs_dim, act_dim = space_dims(envs)
     agent = PPOAgent(obs_dim, act_dim, cfg, run.device)
+    if cfg.get("init_from"):
+        # start from a trained agent (same observation, action and network sizes), e.g. a docking
+        # policy that then learns to fly around; the optimiser state starts fresh
+        agent.load_state_dict(torch.load(cfg["init_from"], map_location=run.device))
+        print("initial weights from", cfg["init_from"], flush=True)
+    if cfg.get("init_std"):
+        # reset the exploration noise (a trained agent explores very little), e.g. 0.4 to search for
+        # new behaviour such as flying round the target
+        with torch.no_grad():
+            agent.log_std.fill_(float(np.log(cfg["init_std"])))
+        print("exploration noise std reset to", cfg["init_std"], flush=True)
     stats = EpisodeStats(n_envs)
 
     steps_per_rollout = n_envs * n_steps

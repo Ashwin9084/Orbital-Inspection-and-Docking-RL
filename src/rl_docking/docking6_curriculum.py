@@ -40,10 +40,11 @@ class Docking6Curriculum(gym.Wrapper):
         self.hard = {k: (tuple(getattr(base, k)) if k == "spawn_dist" else getattr(base, k)) for k in EASY}
         self.step_size, self.threshold, self.demote_below = step, threshold, demote_below
         self.results: deque[bool] = deque(maxlen=window)
+        self.d_max = 1.0
         self.set_difficulty(0.0)
 
     def set_difficulty(self, d: float) -> None:
-        self.d = min(1.0, max(0.0, round(d, 6)))
+        self.d = min(self.d_max, max(0.0, round(d, 6)))
         mix = lambda easy, hard: easy + self.d * (hard - easy)
         base = self.env.unwrapped
         for k, easy in EASY.items():
@@ -60,7 +61,7 @@ class Docking6Curriculum(gym.Wrapper):
             if len(self.results) == self.results.maxlen:
                 rate = sum(self.results) / len(self.results)
                 new_d = None
-                if self.d < 1.0 and rate >= self.threshold:
+                if self.d < self.d_max and rate >= self.threshold:
                     new_d = self.d + self.step_size
                 elif self.d > 0.0 and rate < self.demote_below:
                     new_d = self.d - self.step_size
@@ -69,6 +70,7 @@ class Docking6Curriculum(gym.Wrapper):
                     self.results.clear()
                     b = self.env.unwrapped
                     print(f"curriculum d={self.d:.1f}: spawn {b.spawn_dist[0]:.1f}-{b.spawn_dist[1]:.1f} m, "
+                          f"{np.degrees(b.spawn_min):.0f}-{np.degrees(b.spawn_cone):.0f} deg off axis, "
                           f"dock < {100 * b.dock_pos_tol:.0f} cm, < {100 * b.dock_speed:.1f} cm/s, "
                           f"< {np.degrees(b.dock_att):.1f} deg", flush=True)
         return obs, reward, terminated, truncated, info
@@ -79,3 +81,48 @@ def make_docking6_curriculum(render_mode=None, step: float = 0.1, threshold: flo
     """Entry point for Docking6DoFCurriculum-v0: Docking6dofEnv(**env_kwargs) inside the curriculum."""
     env = Docking6dofEnv(render_mode=render_mode, **env_kwargs)
     return Docking6Curriculum(env, step, threshold, window, demote_below)
+
+
+class FlyAroundCurriculum(Docking6Curriculum):
+    """Docking first, then the start swings round to behind the target. One difficulty d in [0, 2]:
+
+      d in [0, 1]: the docking curriculum above (starts move out, tolerances tighten), with every
+                   start in the band the env was built with at the front (FRONT_BAND, 0-30 deg);
+      d in [1, 2]: the real docking task, and the start band (fixed width) swings from FRONT_BAND to
+                   the env's own band (e.g. 150-180 deg = behind the target), one step at a time.
+
+    Why two phases: learning to dock and learning to fly around at once means a beginner from behind
+    almost never reaches the port, so there is no dock to learn from. Docking from in front is known to
+    work (the 6-DoF results); each step of the swing then only asks for a slightly longer way round.
+    The env should be built with keep_out=True, rule_zone (e.g. 10 m) and progress_mode="around".
+    """
+
+    FRONT_BAND = (0.0, np.radians(30.0))
+
+    def __init__(self, env: gym.Env, **kw):
+        base = env.unwrapped
+        self.band_hard = (base.spawn_min, base.spawn_cone)     # where the starts end up
+        super().__init__(env, **kw)
+        self.d_max = 2.0
+
+    def set_difficulty(self, d: float) -> None:
+        super().set_difficulty(min(d, 1.0))                     # docking part: saturates at d = 1
+        self.d = min(self.d_max, max(0.0, round(d, 6)))
+        a = max(0.0, self.d - 1.0)                              # 0 = front band, 1 = the env's band
+        base = self.env.unwrapped
+        base.spawn_min = self.FRONT_BAND[0] + a * (self.band_hard[0] - self.FRONT_BAND[0])
+        base.spawn_cone = self.FRONT_BAND[1] + a * (self.band_hard[1] - self.FRONT_BAND[1])
+
+
+def make_flyaround_curriculum(render_mode=None, step: float = 0.1, threshold: float = 0.5, window: int = 30,
+                              demote_below: float = 0.2, start_d: float = 0.0, **env_kwargs):
+    """Entry point for Docking6DoFFlyAround-v0: Docking6dofEnv(**env_kwargs) inside FlyAroundCurriculum.
+    Defaults for the fly-around task (each can be overridden): starts 150-180 deg off the axis, the
+    target's body is an obstacle, rules only within 10 m in front of the port, progress measured around
+    the target. start_d = 1 skips the docking phase, for an agent that can already dock."""
+    kw = {"spawn_min_deg": 150.0, "spawn_cone_deg": 180.0, "keep_out": True, "rule_zone": 10.0,
+          "progress_mode": "around", **env_kwargs}
+    env = Docking6dofEnv(render_mode=render_mode, **kw)
+    cur = FlyAroundCurriculum(env, step=step, threshold=threshold, window=window, demote_below=demote_below)
+    cur.set_difficulty(start_d)        # start_d = 1: skip the docking phase (e.g. from a trained docking agent)
+    return cur

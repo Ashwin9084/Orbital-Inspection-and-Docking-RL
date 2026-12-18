@@ -1,0 +1,96 @@
+"""Fly-around from behind: progress measured around the target, and the start-angle curriculum."""
+
+import numpy as np
+
+from rl_docking.docking6_curriculum import FlyAroundCurriculum
+from rl_docking.docking6_env import Docking6dofEnv
+from rl_docking.envs import make_env
+
+CENTRE = np.array([1.0, 0.0, 0.0])  # target centre in the goal frame (port at the origin, approach side x < 0)
+
+
+def test_straight_mode_is_the_old_distance():
+    env = Docking6dofEnv()
+    env.reset(seed=0)
+    for r in ([-20.0, 3.0, 0.0], [5.0, 4.0, -2.0], [-1.0, 0.2, 0.1]):
+        assert env._progress_dist(np.array(r)) == np.linalg.norm(r)
+
+
+def test_around_equals_straight_on_the_axis_and_close_in():
+    env = Docking6dofEnv(progress_mode="around")
+    env.reset(seed=0)
+    for r in ([-20.0, 0.0, 0.0], [-5.0, 0.0, 0.0], [-1.0, 0.3, 0.2], [-0.5, 0.0, 1.0]):
+        assert np.isclose(env._progress_dist(np.array(r)), np.linalg.norm(r))
+
+
+def test_around_is_longer_than_straight_from_behind_and_beside():
+    env = Docking6dofEnv(progress_mode="around")
+    env.reset(seed=0)
+    for r in ([21.0, 0.0, 0.0], [1.0, 15.0, 0.0], [8.0, 0.0, -6.0]):
+        assert env._progress_dist(np.array(r)) > np.linalg.norm(r) + 0.5
+
+
+def test_around_shrinks_along_a_fly_around_arc():
+    env = Docking6dofEnv(progress_mode="around")
+    env.reset(seed=0)
+    for axis in ([0, 1, 0], [0, 0, 1], [0, 0.6, -0.8]):
+        side = np.array(axis, float)
+        arc = [env._progress_dist(CENTRE + 20 * (np.cos(t) * np.array([1.0, 0, 0]) + np.sin(t) * side))
+               for t in np.radians(np.arange(0, 181, 10))]
+        assert np.all(np.diff(arc) < 0)
+
+
+def test_no_fake_reward_on_the_first_step_from_behind():
+    # reset() and step() must measure progress the same way: coasting for 1 s earns almost nothing
+    env = Docking6dofEnv(progress_mode="around", spawn_min_deg=170.0, spawn_cone_deg=180.0,
+                         keep_out=True, rule_zone=10.0)
+    obs, _ = env.reset(seed=3)
+    assert env._rel_port()[0][0] > 0.0                        # really behind the port face
+    _, reward, *_ = env.step(np.zeros(6))
+    assert abs(reward) < 0.01
+
+
+def test_no_rules_behind_the_target():
+    env = Docking6dofEnv(progress_mode="around", spawn_min_deg=170.0, spawn_cone_deg=180.0,
+                         keep_out=True, rule_zone=10.0, cat_p_max=0.5)
+    env.reset(seed=4)
+    _, _, _, _, info = env.step(np.ones(6))
+    assert info["costs"]["cone"] == 0.0 and info["costs"]["glide"] == 0.0
+
+
+def test_curriculum_docks_first_then_swings_round():
+    base = Docking6dofEnv(progress_mode="around", spawn_min_deg=150.0, spawn_cone_deg=180.0,
+                          keep_out=True, rule_zone=10.0)
+    cur = FlyAroundCurriculum(base)
+    deg = lambda: (round(np.degrees(base.spawn_min)), round(np.degrees(base.spawn_cone)))
+    assert cur.d == 0.0 and deg() == (0, 30) and base.spawn_dist == (1.0, 3.0)
+    cur.set_difficulty(1.0)
+    assert deg() == (0, 30) and base.spawn_dist == (10.0, 30.0)   # real docking task, still in front
+    cur.set_difficulty(1.5)
+    assert deg() == (75, 105)                                       # beside the target
+    cur.set_difficulty(2.0)
+    assert deg() == (150, 180) and base.spawn_dist == (10.0, 30.0)  # behind
+    cur.set_difficulty(5.0)
+    assert cur.d == 2.0
+
+
+def test_curriculum_promotes_past_one_on_success():
+    base = Docking6dofEnv(progress_mode="around", spawn_min_deg=150.0, spawn_cone_deg=180.0,
+                          keep_out=True, rule_zone=10.0)
+    cur = FlyAroundCurriculum(base)
+    cur.set_difficulty(1.0)
+    obs, _ = cur.reset(seed=0)
+    base.step = lambda a: (obs, 0.0, True, False, {"success": True})   # every episode docks
+    for _ in range(cur.results.maxlen):
+        cur.step(np.zeros(6))
+    assert np.isclose(cur.d, 1.1)                                       # the swing has started
+    assert round(np.degrees(base.spawn_min)) == 15
+
+
+def test_registered_and_defaults():
+    env = make_env("Docking6DoFFlyAround-v0")
+    b = env.unwrapped
+    assert b.keep_out and b.rule_zone == 10.0 and b.progress_mode == "around"
+    assert round(np.degrees(b.spawn_cone)) == 30                     # starts in front at d = 0
+    env.reset(seed=0)
+    env.step(np.zeros(6))

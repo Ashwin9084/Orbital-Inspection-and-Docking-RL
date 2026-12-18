@@ -1,0 +1,32 @@
+# Fly-around from behind, starting from the trained 6-DoF docking agent (still target) of the same seed:
+#   --set init_from=results/init/ppo_scocat_sd<k>/agent.pt
+# The curriculum starts at d = 1 (the real docking task, starts in front) and swings the start band
+# round to 150-180 deg (behind). The target's body is an obstacle, the approach rules apply only within
+# 10 m in front of the port, and progress is measured along the safe path around the target.
+# Episodes are 3000 s (50 min) instead of 2000 s: flying round plus a rule-following approach takes longer.
+algo: ppo
+env_id: Docking6DoFFlyAround-v0
+eval_env_id: Docking6DoF-v0
+tag: flyaround_scocat
+env_kwargs: {start_d: 1.0, max_steps: 3000, w_fuel: 0.002, w_torque: 0.002, cat_p_max: 0.5, cat_margin: 0.8, cat_full_at: 19.0}
+eval_env_kwargs: {spawn_min_deg: 150.0, spawn_cone_deg: 180.0, keep_out: true, rule_zone: 10.0, progress_mode: around, max_steps: 3000, w_fuel: 0.002, w_torque: 0.002}
+total_steps: 6000000
+eval_every: 65536
+eval_episodes: 10
+
+gamma: 0.9995
+gae_lambda: 0.995
+num_envs: 8
+num_steps: 1024
+update_epochs: 10
+num_minibatches: 32
+hidden: 64
+n_layers: 2
+lr: 0.0003
+anneal_lr: true
+clip_coef: 0.2
+ent_coef: 0.0
+vf_coef: 0.5
+max_grad_norm: 0.5
+norm_adv: true
+success_critic: true

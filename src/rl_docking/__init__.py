@@ -17,3 +17,7 @@ if "Docking6DoF-v0" not in gym.registry:
 if "Docking6DoFCurriculum-v0" not in gym.registry:
     # same env, starts close with lenient docking and moves out / tightens with success (training only)
     gym.register(id="Docking6DoFCurriculum-v0", entry_point="rl_docking.docking6_curriculum:make_docking6_curriculum")
+
+if "Docking6DoFFlyAround-v0" not in gym.registry:
+    # docking curriculum first, then the starts swing round to behind the target (training only)
+    gym.register(id="Docking6DoFFlyAround-v0", entry_point="rl_docking.docking6_curriculum:make_flyaround_curriculum")

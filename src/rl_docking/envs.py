@@ -39,15 +39,20 @@ def make_env(env_id: str, seed: int | None = None, render: bool = False, **kwarg
     return env
 
 
-def make_vec_env(env_id: str, num_envs: int, seed: int, **kwargs) -> gym.vector.SyncVectorEnv:
+def make_vec_env(env_id: str, num_envs: int, seed: int, asynchronous: bool = False,
+                 **kwargs) -> gym.vector.VectorEnv:
     """num_envs copies stepped together (handy for PPO). Env i is seeded with seed + i.
 
     Autoreset is SAME_STEP: when sub-env i finishes, the step that ends it already returns the
     FIRST observation of its next episode in obs[i], and the real last observation is in
         info["final_obs"][i]      (valid where info["_final_obs"][i] is True)
     So obs[i] is not the s' of that transition. If you bootstrap at a truncation, use final_obs.
+
+    asynchronous=True steps each copy in its own process (one CPU core each): same results, faster
+    when the simulation dominates and there are free cores; no gain when the cores are already busy.
     """
-    envs = gym.vector.SyncVectorEnv(
+    cls = gym.vector.AsyncVectorEnv if asynchronous else gym.vector.SyncVectorEnv
+    envs = cls(
         [lambda: make_env(env_id, **kwargs) for _ in range(num_envs)],
         autoreset_mode=gym.vector.AutoresetMode.SAME_STEP,
     )
