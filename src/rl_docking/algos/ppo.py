@@ -302,6 +302,8 @@ def train(run):
             info["train_return"] = float(np.mean([ret for ret, _ in finished]))
         run.logger.log(info, step)
 
+        if cfg.get("save_every") and step // cfg["save_every"] > (step - steps_per_rollout) // cfg["save_every"]:
+            torch.save(agent.state_dict(), run.run_dir / f"agent_{step // cfg['save_every']}.pt")  # checkpoint
         if step >= next_eval:
             m = run.evaluate(agent, step)
             next_eval += cfg["eval_every"]

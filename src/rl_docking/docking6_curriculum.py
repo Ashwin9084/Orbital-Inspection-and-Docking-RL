@@ -99,9 +99,16 @@ class FlyAroundCurriculum(Docking6Curriculum):
 
     FRONT_BAND = (0.0, np.radians(30.0))
 
-    def __init__(self, env: gym.Env, front_mix: float = 0.0, **kw):
+    def __init__(self, env: gym.Env, front_mix: float = 0.0, swing_dist=None, **kw):
         base = env.unwrapped
         self.band_hard = (base.spawn_min, base.spawn_cone)     # where the starts end up
+        self.dist_hard = tuple(base.spawn_dist)
+        # Close-in swing (optional): swing the start angle round at swing_dist (e.g. 5-8 m from the
+        # port), where the way round is short, then move the starts out to the real distance with the
+        # angle already at the env's band. Without it (second runs), even plain PPO did not find the
+        # 30-60 m detour from 10-30 m out: from beside the target it drifted to the free resting spot
+        # behind it and waited there. d then runs to 3: [1, 2] swing close in, [2, 3] move out.
+        self.swing_dist = tuple(swing_dist) if swing_dist is not None else None
         # Rehearsal: during the swing (d > 1), this fraction of episodes still starts in FRONT_BAND, so
         # the policy keeps practising the docking it already knows. Without it (first runs), the hard
         # side starts end mostly in crashes and -50 out-of-bounds, those episodes dominate the updates,
@@ -110,16 +117,20 @@ class FlyAroundCurriculum(Docking6Curriculum):
         self.front_mix, self.rehearsal = front_mix, False
         self.mix_rng = np.random.default_rng()
         super().__init__(env, **kw)
-        self.d_max = 2.0
+        self.d_max = 3.0 if self.swing_dist else 2.0
 
     def set_difficulty(self, d: float) -> None:
         super().set_difficulty(min(d, 1.0))                     # docking part: saturates at d = 1
         self.d = min(self.d_max, max(0.0, round(d, 6)))
-        a = max(0.0, self.d - 1.0)                              # 0 = front band, 1 = the env's band
+        a = min(1.0, max(0.0, self.d - 1.0))                    # 0 = front band, 1 = the env's band
         base = self.env.unwrapped
+        if self.swing_dist and self.d > 1.0:
+            out = min(1.0, max(0.0, self.d - 2.0))              # 0 = close in, 1 = the real distance
+            base.spawn_dist = tuple(c + out * (h - c) for c, h in zip(self.swing_dist, self.dist_hard))
         base.spawn_min = self.FRONT_BAND[0] + a * (self.band_hard[0] - self.FRONT_BAND[0])
         base.spawn_cone = self.FRONT_BAND[1] + a * (self.band_hard[1] - self.FRONT_BAND[1])
         self.band_now = (base.spawn_min, base.spawn_cone)
+        self.dist_now = tuple(base.spawn_dist)
 
     def reset(self, *, seed=None, options=None):
         if seed is not None:
@@ -127,12 +138,13 @@ class FlyAroundCurriculum(Docking6Curriculum):
         base = self.env.unwrapped
         self.rehearsal = self.d > 1.0 and self.mix_rng.random() < self.front_mix
         base.spawn_min, base.spawn_cone = self.FRONT_BAND if self.rehearsal else self.band_now
+        base.spawn_dist = self.dist_hard if self.rehearsal else self.dist_now   # rehearse the real docking
         return self.env.reset(seed=seed, options=options)
 
 
 def make_flyaround_curriculum(render_mode=None, step: float = 0.1, threshold: float = 0.5, window: int = 30,
                               demote_below: float = 0.2, start_d: float = 0.0, front_mix: float = 0.0,
-                              **env_kwargs):
+                              swing_dist=None, **env_kwargs):
     """Entry point for Docking6DoFFlyAround-v0: Docking6dofEnv(**env_kwargs) inside FlyAroundCurriculum.
     Defaults for the fly-around task (each can be overridden): starts 150-180 deg off the axis, the
     target's body is an obstacle, rules only within 10 m in front of the port, progress measured around
@@ -140,7 +152,7 @@ def make_flyaround_curriculum(render_mode=None, step: float = 0.1, threshold: fl
     kw = {"spawn_min_deg": 150.0, "spawn_cone_deg": 180.0, "keep_out": True, "rule_zone": 10.0,
           "progress_mode": "around", **env_kwargs}
     env = Docking6dofEnv(render_mode=render_mode, **kw)
-    cur = FlyAroundCurriculum(env, front_mix=front_mix, step=step, threshold=threshold, window=window,
+    cur = FlyAroundCurriculum(env, front_mix=front_mix, swing_dist=swing_dist, step=step, threshold=threshold, window=window,
                               demote_below=demote_below)
     cur.set_difficulty(start_d)        # start_d = 1: skip the docking phase (e.g. from a trained docking agent)
     return cur

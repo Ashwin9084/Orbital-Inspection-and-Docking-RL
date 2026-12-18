@@ -129,3 +129,40 @@ def test_no_rehearsal_before_the_swing():
     cur.set_difficulty(0.5)
     cur.reset(seed=0)
     assert not cur.rehearsal
+
+
+def test_close_in_swing_then_move_out():
+    base = Docking6dofEnv(progress_mode="around", spawn_min_deg=150.0, spawn_cone_deg=180.0,
+                          keep_out=True, rule_zone=10.0)
+    cur = FlyAroundCurriculum(base, swing_dist=(5.0, 8.0), front_mix=0.3)
+    deg = lambda: (round(np.degrees(base.spawn_min)), round(np.degrees(base.spawn_cone)))
+    assert cur.d_max == 3.0
+    cur.set_difficulty(1.0)
+    assert deg() == (0, 30) and base.spawn_dist == (10.0, 30.0)     # docking task as before
+    cur.set_difficulty(1.5)
+    assert deg() == (75, 105) and base.spawn_dist == (5.0, 8.0)      # swing, close in
+    cur.set_difficulty(2.0)
+    assert deg() == (150, 180) and base.spawn_dist == (5.0, 8.0)     # behind, close in
+    cur.set_difficulty(2.5)
+    assert deg() == (150, 180) and np.allclose(base.spawn_dist, (7.5, 19.0))   # moving out
+    cur.set_difficulty(3.0)
+    assert deg() == (150, 180) and np.allclose(base.spawn_dist, (10.0, 30.0))  # the real task
+    # rehearsal episodes start in front at the real distance; the others close in behind
+    cur.set_difficulty(2.0)
+    cur.reset(seed=1)
+    for _ in range(200):
+        cur.reset()
+        d = np.linalg.norm(base._rel_port()[0])
+        if cur.rehearsal:
+            assert 9.9 <= d <= 30.1 and round(np.degrees(base.spawn_cone)) == 30
+        else:
+            assert 4.9 <= d <= 8.1 and round(np.degrees(base.spawn_min)) == 150
+
+
+def test_close_in_starts_do_not_touch_the_target():
+    base = Docking6dofEnv(progress_mode="around", spawn_min_deg=0.0, spawn_cone_deg=180.0,
+                          spawn_dist=(5.0, 8.0), keep_out=True, rule_zone=10.0)
+    for k in range(300):
+        base.reset(seed=k)
+        _, _, term, _, info = base.step(np.zeros(6))
+        assert not info["crash"]
