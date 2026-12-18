@@ -94,3 +94,38 @@ def test_registered_and_defaults():
     assert round(np.degrees(b.spawn_cone)) == 30                     # starts in front at d = 0
     env.reset(seed=0)
     env.step(np.zeros(6))
+
+
+def test_rehearsal_mixes_front_starts_and_does_not_count():
+    base = Docking6dofEnv(progress_mode="around", spawn_min_deg=150.0, spawn_cone_deg=180.0,
+                          keep_out=True, rule_zone=10.0)
+    cur = FlyAroundCurriculum(base, front_mix=0.3)
+    cur.set_difficulty(1.6)                                    # swing band 90-120 deg
+    obs, _ = cur.reset(seed=0)
+    front, counted = 0, 0
+    base_step = base.step
+    for k in range(400):
+        cur.reset()
+        front += cur.rehearsal
+        deg = np.degrees(base.spawn_cone)
+        assert round(deg) == (30 if cur.rehearsal else 120)
+        theta = np.degrees(np.arccos(-base._rel_port()[0][0] / np.linalg.norm(base._rel_port()[0])))
+        assert (theta <= 30.5) if cur.rehearsal else (89.5 <= theta <= 120.5)
+    assert 0.2 < front / 400 < 0.4
+    # rehearsal episodes are not counted
+    cur.results.clear()
+    base.step = lambda a: (obs, 0.0, True, False, {"success": True})
+    for _ in range(50):
+        cur.reset()
+        counted += not cur.rehearsal
+        cur.step(np.zeros(6))
+    assert len(cur.results) == min(counted, cur.results.maxlen) or cur.d != 1.6
+    base.step = base_step
+
+
+def test_no_rehearsal_before_the_swing():
+    cur = FlyAroundCurriculum(Docking6dofEnv(progress_mode="around", spawn_min_deg=150.0,
+                                             spawn_cone_deg=180.0, keep_out=True, rule_zone=10.0), front_mix=1.0)
+    cur.set_difficulty(0.5)
+    cur.reset(seed=0)
+    assert not cur.rehearsal

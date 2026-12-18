@@ -4,15 +4,20 @@
 # round to 150-180 deg (behind). The target's body is an obstacle, the approach rules apply only within
 # 10 m in front of the port, and progress is measured along the safe path around the target.
 # Episodes are 3000 s (50 min) instead of 2000 s: flying round plus a rule-following approach takes longer.
+# Second version (the first lost its docking skill during the swing): 30 % of episodes still start in
+# front (rehearsal), the start band swings in 7.5 deg steps, and the exploration noise is reset to 0.25.
+# One run uses 8 CPU processes (async_envs).
 algo: ppo
 env_id: Docking6DoFFlyAround-v0
 eval_env_id: Docking6DoF-v0
 tag: flyaround_scocat
-env_kwargs: {start_d: 1.0, max_steps: 3000, w_fuel: 0.002, w_torque: 0.002, cat_p_max: 0.5, cat_margin: 0.8, cat_full_at: 19.0}
+env_kwargs: {start_d: 1.0, step: 0.05, front_mix: 0.3, max_steps: 3000, w_fuel: 0.002, w_torque: 0.002, cat_p_max: 0.5, cat_margin: 0.8, cat_full_at: 19.0}
 eval_env_kwargs: {spawn_min_deg: 150.0, spawn_cone_deg: 180.0, keep_out: true, rule_zone: 10.0, progress_mode: around, max_steps: 3000, w_fuel: 0.002, w_torque: 0.002}
 total_steps: 6000000
 eval_every: 65536
 eval_episodes: 10
+init_std: 0.25
+async_envs: true
 
 gamma: 0.9995
 gae_lambda: 0.995

@@ -56,7 +56,7 @@ class Docking6Curriculum(gym.Wrapper):
     def step(self, action):
         obs, reward, terminated, truncated, info = self.env.step(action)
         info["difficulty"] = self.d
-        if terminated or truncated:
+        if (terminated or truncated) and not getattr(self, "rehearsal", False):
             self.results.append(bool(info.get("success", False)))
             if len(self.results) == self.results.maxlen:
                 rate = sum(self.results) / len(self.results)
@@ -99,9 +99,16 @@ class FlyAroundCurriculum(Docking6Curriculum):
 
     FRONT_BAND = (0.0, np.radians(30.0))
 
-    def __init__(self, env: gym.Env, **kw):
+    def __init__(self, env: gym.Env, front_mix: float = 0.0, **kw):
         base = env.unwrapped
         self.band_hard = (base.spawn_min, base.spawn_cone)     # where the starts end up
+        # Rehearsal: during the swing (d > 1), this fraction of episodes still starts in FRONT_BAND, so
+        # the policy keeps practising the docking it already knows. Without it (first runs), the hard
+        # side starts end mostly in crashes and -50 out-of-bounds, those episodes dominate the updates,
+        # and the docking skill was lost even from the front. Rehearsal episodes do not count towards
+        # promotion or demotion.
+        self.front_mix, self.rehearsal = front_mix, False
+        self.mix_rng = np.random.default_rng()
         super().__init__(env, **kw)
         self.d_max = 2.0
 
@@ -112,10 +119,20 @@ class FlyAroundCurriculum(Docking6Curriculum):
         base = self.env.unwrapped
         base.spawn_min = self.FRONT_BAND[0] + a * (self.band_hard[0] - self.FRONT_BAND[0])
         base.spawn_cone = self.FRONT_BAND[1] + a * (self.band_hard[1] - self.FRONT_BAND[1])
+        self.band_now = (base.spawn_min, base.spawn_cone)
+
+    def reset(self, *, seed=None, options=None):
+        if seed is not None:
+            self.mix_rng = np.random.default_rng(seed + 10_007)
+        base = self.env.unwrapped
+        self.rehearsal = self.d > 1.0 and self.mix_rng.random() < self.front_mix
+        base.spawn_min, base.spawn_cone = self.FRONT_BAND if self.rehearsal else self.band_now
+        return self.env.reset(seed=seed, options=options)
 
 
 def make_flyaround_curriculum(render_mode=None, step: float = 0.1, threshold: float = 0.5, window: int = 30,
-                              demote_below: float = 0.2, start_d: float = 0.0, **env_kwargs):
+                              demote_below: float = 0.2, start_d: float = 0.0, front_mix: float = 0.0,
+                              **env_kwargs):
     """Entry point for Docking6DoFFlyAround-v0: Docking6dofEnv(**env_kwargs) inside FlyAroundCurriculum.
     Defaults for the fly-around task (each can be overridden): starts 150-180 deg off the axis, the
     target's body is an obstacle, rules only within 10 m in front of the port, progress measured around
@@ -123,6 +140,7 @@ def make_flyaround_curriculum(render_mode=None, step: float = 0.1, threshold: fl
     kw = {"spawn_min_deg": 150.0, "spawn_cone_deg": 180.0, "keep_out": True, "rule_zone": 10.0,
           "progress_mode": "around", **env_kwargs}
     env = Docking6dofEnv(render_mode=render_mode, **kw)
-    cur = FlyAroundCurriculum(env, step=step, threshold=threshold, window=window, demote_below=demote_below)
+    cur = FlyAroundCurriculum(env, front_mix=front_mix, step=step, threshold=threshold, window=window,
+                              demote_below=demote_below)
     cur.set_difficulty(start_d)        # start_d = 1: skip the docking phase (e.g. from a trained docking agent)
     return cur
