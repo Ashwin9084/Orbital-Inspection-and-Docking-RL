@@ -113,6 +113,9 @@ class Docking6dofEnv(gym.Env):
         inspect_range: float = 15.0,      # [m] the camera sees nothing further away than this
         view_dist: float = 6.0,           # [m] while inspecting, progress and the arrow lead to a spot this far
                                           #     out from the centre of the face to look at next
+        inspect_only: bool = False,       # True: the episode is the inspection alone: it succeeds when the
+                                          #     inspection is complete, and touching the target at all
+                                          #     (port included) is a crash. A docking agent takes over after.
     ):
         super().__init__()
         self.render_mode = render_mode
@@ -135,6 +138,7 @@ class Docking6dofEnv(gym.Env):
         self.w_inspect = w_inspect
         self.inspector = Inspector(half=self.sim.target_half, r_max=inspect_range) if inspect else None
         self.view_dist = view_dist
+        self.inspect_only = inspect and inspect_only
         self.goal_face = None                 # face (index) the chaser is sent to look at; None = go and dock
         
         
@@ -508,6 +512,10 @@ class Docking6dofEnv(gym.Env):
         early_dock = bool(contact and docked_ok and not hit_body and not inspected)
         crash = bool((contact and not docked_ok) or hit_body)
         out_of_bounds = bool(dist > self.max_dist)
+        if self.inspect_only:
+            crash = bool(contact or hit_body)
+            success = bool(inspected and not crash)
+            early_dock = False
         
         # ---- reward ---------------------------------------------------------------------
         # ① translation progress (your 3-DoF term): telescopes, so it cannot be farmed

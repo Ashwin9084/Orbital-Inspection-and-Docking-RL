@@ -219,3 +219,17 @@ def test_goal_face_switch_gives_no_progress_jump():
     _, _, _, _, info = env.step(ZERO)
     assert env.goal_face != 3
     assert abs(info["reward_terms"]["progress"]) < 1e-3
+
+
+def test_inspect_only_ends_when_the_inspection_is_complete():
+    env = Docking6dofEnv(inspect=True, inspect_only=True)
+    env.reset(seed=0)
+    env.inspector.seen[:] = True
+    env.inspector.seen[env.inspector.face == 3] = False
+    place(env, [-8.0, 0, 0])                             # sees the last face this step
+    _, _, term, _, info = env.step(ZERO)
+    assert term and info["success"] and info["reward_terms"]["terminal"] == env.r_success
+    env.reset(seed=0)
+    place(env, [-0.005, 0, 0], [0.01, 0, 0])             # a perfect dock is a crash here
+    _, _, term, _, info = env.step(ZERO)
+    assert term and info["crash"] and not info["success"]
