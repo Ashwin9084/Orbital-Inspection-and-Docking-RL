@@ -26,7 +26,7 @@ from rl_docking.envs import make_env
 DOCKER = Path("results/runs/allaround_cat_sd1")         # stage-1 PPO + CaT, seed 1 (96.8 % docked)
 BANDS = [(0, 30), (30, 90), (90, 150), (150, 180)]
 KW = dict(keep_out=True, rule_zone=10.0, progress_mode="around", guide_obs=True, inspect=True,
-          spawn_dist=(30.0, 50.0), view_dist=12.0, w_inspect=10.0, max_steps=7000,   # 4000 + 3000
+          spawn_dist=(30.0, 50.0), view_dist=12.0, max_dist=100.0, w_inspect=10.0, max_steps=7000,  # 4000 + 3000
           w_fuel=0.002, w_torque=0.002, w_time=0.003)
 SEED0 = 70_000
 OUT = Path("results/inspect_dock")
