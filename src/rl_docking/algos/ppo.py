@@ -252,7 +252,15 @@ def load_init(agent, path, device="cpu"):
     SCoCaT agent may start from a CaT or PPO agent, which has no success critic: that network then
     keeps its fresh random weights and learns from the first updates (the policy already docks, so it
     sees successes at once; from scratch it sees none for millions of steps)."""
-    missing, unexpected = agent.load_state_dict(torch.load(path, map_location=device), strict=False)
+    state = torch.load(path, map_location=device)
+    own = agent.state_dict()
+    for k, w in state.items():
+        # a first layer with MORE inputs than the saved one: the observation got new numbers at the end
+        # (e.g. inspection's coverage and look direction). Give them zero weights, so the agent starts out
+        # acting exactly like the saved one and learns what the new inputs are worth.
+        if k in own and w.dim() == 2 and own[k].shape[0] == w.shape[0] and own[k].shape[1] > w.shape[1]:
+            state[k] = torch.cat([w, torch.zeros(w.shape[0], own[k].shape[1] - w.shape[1], dtype=w.dtype)], 1)
+    missing, unexpected = agent.load_state_dict(state, strict=False)
     bad = [k for k in missing if not k.startswith("success_critic.")] + list(unexpected)
     if bad:
         raise RuntimeError(f"weights in {path} do not fit this agent: {bad}")

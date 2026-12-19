@@ -25,3 +25,7 @@ if "Docking6DoFFlyAround-v0" not in gym.registry:
 if "Docking6DoFAllAround-v0" not in gym.registry:
     # starts from anywhere around the target from the first episode; distance and tolerances ramped (training only)
     gym.register(id="Docking6DoFAllAround-v0", entry_point="rl_docking.docking6_curriculum:make_allaround_curriculum")
+
+if "Docking6DoFInspect-v0" not in gym.registry:
+    # all-around docking, plus inspect the whole target first
+    gym.register(id="Docking6DoFInspect-v0", entry_point="rl_docking.docking6_curriculum:make_inspection_curriculum")

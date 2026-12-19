@@ -105,4 +105,22 @@ def test_scocat_can_start_from_cat_weights(tmp_path):
     torch.save(sco.state_dict(), tmp_path / "sco.pt")
     import pytest
     with pytest.raises(RuntimeError):
-        load_init(PPOAgent(6, 2, cfg, "cpu"), tmp_path / "cat.pt")
+        load_init(PPOAgent(4, 2, cfg, "cpu"), tmp_path / "cat.pt")     # fewer inputs than saved
+
+
+def test_new_inputs_start_with_zero_weights(tmp_path):
+    """Loading 5-input weights into a 9-input agent: the 4 new inputs get zero weights, so the agent
+    acts exactly like the saved one whatever the new inputs say."""
+    import torch
+    from rl_docking.algos.ppo import PPOAgent, load_init
+    cfg = {"hidden": 64, "n_layers": 2, "lr": 3e-4, "success_critic": False}
+    old = PPOAgent(5, 2, cfg, "cpu")
+    torch.save(old.state_dict(), tmp_path / "old.pt")
+    new = PPOAgent(9, 2, cfg, "cpu")
+    load_init(new, tmp_path / "old.pt")
+    obs = np.random.default_rng(0).normal(size=(7, 5)).astype(np.float32)
+    extra = np.random.default_rng(1).normal(size=(7, 4)).astype(np.float32)
+    assert np.allclose(old.act(obs, deterministic=True), new.act(np.hstack([obs, extra]), deterministic=True))
+    with torch.no_grad():
+        assert torch.allclose(old.critic(torch.as_tensor(obs)),
+                              new.critic(torch.as_tensor(np.hstack([obs, extra]))), atol=1e-6)

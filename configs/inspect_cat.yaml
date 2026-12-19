@@ -1,0 +1,33 @@
+# Inspection, step 1, from scratch: see every point of the target, then dock. PPO + CaT with the stage-1
+# all-around curriculum (5-8 m, lenient docking, CaT ramped in) plus the required coverage ramped 0 -> 100 %.
+# The check on whether starting from the stage-1 agent (inspect_cat_warm.yaml) helps.
+# Curriculum: 5 % coverage steps, demoted only below 5 % success (test run: with 10 % steps and the
+# usual 20 % demotion, every env went up to 10 % and was knocked back within one update).
+algo: ppo
+env_id: Docking6DoFInspect-v0
+eval_env_id: Docking6DoF-v0
+tag: inspect_cat
+env_kwargs: {step: 0.05, demote_below: 0.05, max_steps: 3000, w_fuel: 0.002, w_torque: 0.002, w_time: 0.003, cat_p_max: 0.5, cat_margin: 0.8, cat_full_at: 19.0}
+eval_env_kwargs: {spawn_min_deg: 0.0, spawn_cone_deg: 180.0, keep_out: true, rule_zone: 10.0, progress_mode: around, guide_obs: true, inspect: true, max_steps: 3000, w_fuel: 0.002, w_torque: 0.002, w_time: 0.003}
+total_steps: 10000000
+eval_every: 131072
+eval_episodes: 20
+save_every: 1000000
+async_envs: true
+
+gamma: 0.9995
+gae_lambda: 0.995
+num_envs: 8
+num_steps: 1024
+update_epochs: 10
+num_minibatches: 32
+hidden: 64
+n_layers: 2
+lr: 0.0003
+anneal_lr: true
+clip_coef: 0.2
+ent_coef: 0.0
+vf_coef: 0.5
+max_grad_norm: 0.5
+norm_adv: true
+success_critic: false

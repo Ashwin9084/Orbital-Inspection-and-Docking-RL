@@ -34,11 +34,13 @@ EASY = {"spawn_dist": (1.0, 3.0), "dock_pos_tol": 0.3, "dock_speed": 0.05,
 
 class Docking6Curriculum(gym.Wrapper):
     def __init__(self, env: gym.Env, step: float = 0.1, threshold: float = 0.5, window: int = 30,
-                 demote_below: float = 0.2, easy=None):
+                 demote_below: float = 0.2, easy=None, ramp_docking: bool = True):
         super().__init__(env)
-        self.easy = {**EASY, **(easy or {})}                     # e.g. starts further out (see below)
+        # ramp_docking=False: ramp only the settings in `easy` (e.g. the inspection's required coverage)
+        # and keep the real docking task, for an agent that already docks
+        self.easy = {**(EASY if ramp_docking else {}), **(easy or {})}   # e.g. starts further out (see below)
         base = env.unwrapped
-        self.hard = {k: (tuple(getattr(base, k)) if k == "spawn_dist" else getattr(base, k)) for k in EASY}
+        self.hard = {k: (tuple(getattr(base, k)) if k == "spawn_dist" else getattr(base, k)) for k in self.easy}
         self.step_size, self.threshold, self.demote_below = step, threshold, demote_below
         self.results: deque[bool] = deque(maxlen=window)
         self.d_max = 1.0
@@ -73,7 +75,8 @@ class Docking6Curriculum(gym.Wrapper):
                     print(f"curriculum d={self.d:.1f}: spawn {b.spawn_dist[0]:.1f}-{b.spawn_dist[1]:.1f} m, "
                           f"{np.degrees(b.spawn_min):.0f}-{np.degrees(b.spawn_cone):.0f} deg off axis, "
                           f"dock < {100 * b.dock_pos_tol:.0f} cm, < {100 * b.dock_speed:.1f} cm/s, "
-                          f"< {np.degrees(b.dock_att):.1f} deg", flush=True)
+                          f"< {np.degrees(b.dock_att):.1f} deg"
+                          + (f", inspect {100 * b.inspect_required:.0f} %" if b.inspect else ""), flush=True)
         return obs, reward, terminated, truncated, info
 
 
@@ -183,3 +186,25 @@ def make_allaround_curriculum(render_mode=None, step: float = 0.1, threshold: fl
             "dock_omega": 0.2,
             **(easy or {})}
     return Docking6Curriculum(env, step, threshold, window, demote_below, easy=easy)
+
+
+def make_inspection_curriculum(render_mode=None, step: float = 0.1, threshold: float = 0.5, window: int = 30,
+                               demote_below: float = 0.2, easy=None, ramp_docking: bool = True, **env_kwargs):
+    """Entry point for Docking6DoFInspect-v0: the all-around task, plus "see the whole target before docking".
+
+    The required coverage is ramped with the rest: 0 at d = 0 (the stage-1 task: any dock counts), the
+    env's inspect_required (default 1.0, every point) at d = 1.
+      * ramp_docking=True (from scratch): also the all-around ramp of distance, tolerances and CaT.
+      * ramp_docking=False (from a stage-1 agent, which already docks at the real limits, 95 % in the
+        stage-1 evaluation): only the coverage is ramped; the starts and docking limits are real from
+        the first episode.
+    """
+    kw = {"spawn_min_deg": 0.0, "spawn_cone_deg": 180.0, "keep_out": True, "rule_zone": 10.0,
+          "progress_mode": "around", "guide_obs": True, "inspect": True, **env_kwargs}
+    env = Docking6dofEnv(render_mode=render_mode, **kw)
+    if ramp_docking:
+        easy = {"spawn_dist": (5.0, 8.0), "dock_speed": 0.15, "dock_pos_tol": 0.5, "dock_att": np.radians(20.0),
+                "dock_omega": 0.2, "inspect_required": 0.0, **(easy or {})}
+    else:
+        easy = {"inspect_required": 0.0, **(easy or {})}
+    return Docking6Curriculum(env, step, threshold, window, demote_below, easy=easy, ramp_docking=ramp_docking)

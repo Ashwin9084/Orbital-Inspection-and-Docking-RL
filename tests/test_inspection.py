@@ -161,3 +161,17 @@ def test_approach_rules_wait_for_the_inspection():
     place(env, [-4.0, 4.0, 0], [0.0, 0.3, 0])
     _, _, _, _, info = env.step(ZERO)
     assert info["violations"]["cone"] > 0 and info["violations"]["glide"] > 0
+
+
+def test_inspection_curriculum_ramps_the_required_coverage():
+    from rl_docking.docking6_curriculum import make_inspection_curriculum
+    warm = make_inspection_curriculum(ramp_docking=False)
+    b = warm.unwrapped
+    assert b.inspect and b.inspect_required == 0.0 and b.dock_speed == 0.02 and b.spawn_dist == (10.0, 30.0)
+    warm.set_difficulty(0.5)
+    assert np.isclose(b.inspect_required, 0.5)
+    warm.set_difficulty(1.0)
+    assert b.inspect_required == 1.0
+    scratch = make_inspection_curriculum()
+    b = scratch.unwrapped
+    assert b.inspect_required == 0.0 and b.dock_speed == 0.15 and b.spawn_dist == (5.0, 8.0)
