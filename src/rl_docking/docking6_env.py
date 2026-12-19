@@ -9,7 +9,7 @@ from gymnasium import spaces
 
 from rl_docking import attitude as att
 from rl_docking.mj_docking import LVLHDocking
-from rl_docking.inspection import Inspector
+from rl_docking.inspection import FACE_NORMALS, Inspector
 
 
 
@@ -19,6 +19,41 @@ OMEGA_SCALE = 0.1 ## rad/s
 # target's port, i.e. along target +y (the target's port faces -y). A 90 deg turn about z maps
 # chaser +x onto target +y, and leaves z on z (that fixes the roll).
 Q_DOCK = att.quat_from_axis_angle([0.0, 0.0, 1.0], np.pi / 2)
+
+
+def wrap_dist(p, e, r):
+    """Length of the shortest path from p to e that stays outside a ball of radius r at the origin
+    (the string pulled tight round a ball, as in _around_dist, but to any end point e)."""
+    dp, de = max(np.linalg.norm(p), r), max(np.linalg.norm(e), r)
+    phi = np.arccos(np.clip(p @ e / max(np.linalg.norm(p) * np.linalg.norm(e), 1e-12), -1.0, 1.0))
+    a_p, a_e = np.arccos(r / dp), np.arccos(r / de)
+    if phi <= a_p + a_e:                                  # the straight line clears the ball
+        return float(np.linalg.norm(p - e))
+    return float(np.sqrt(dp**2 - r**2) + np.sqrt(de**2 - r**2) + r * (phi - a_p - a_e))
+
+
+def wrap_dir(p, e, r):
+    """Unit vector along the first leg of that path: straight at e if the line clears the ball,
+    otherwise at the tangent point on e's side (as in _safe_dir)."""
+    dp = np.linalg.norm(p)
+    p_hat = p / max(dp, 1e-9)
+    e_hat = e / max(np.linalg.norm(e), 1e-9)
+    w = e_hat - (e_hat @ p_hat) * p_hat                   # "go round" direction, towards e's side
+    if np.linalg.norm(w) < 1e-6:
+        w = np.cross(p_hat, [0.0, 0.0, 1.0])
+        if np.linalg.norm(w) < 1e-6:
+            w = np.cross(p_hat, [0.0, 1.0, 0.0])
+    w = w / np.linalg.norm(w)
+    if dp <= r:
+        return w                                          # inside the ball: slide round it
+    phi = np.arccos(np.clip(p_hat @ e_hat, -1.0, 1.0))
+    a_p, a_e = np.arccos(r / dp), np.arccos(r / max(np.linalg.norm(e), r))
+    if phi <= a_p + a_e:
+        v = e - p
+        return v / max(np.linalg.norm(v), 1e-9)
+    tangent = r * (np.cos(a_p) * p_hat + np.sin(a_p) * w)
+    v = tangent - p
+    return v / np.linalg.norm(v)
 
 
 
@@ -75,7 +110,9 @@ class Docking6dofEnv(gym.Env):
         inspect: bool = False,            # True: the camera must see the whole target before a dock counts
         inspect_required: float = 1.0,    # fraction of the surface to see first (the curriculum ramps 0 -> 1)
         w_inspect: float = 5.0,           # total bonus for seeing the whole surface (spread over the points)
-        inspect_range: float = 15.0      # [m] the camera sees nothing further away than this
+        inspect_range: float = 15.0,      # [m] the camera sees nothing further away than this
+        view_dist: float = 6.0,           # [m] while inspecting, progress and the arrow lead to a spot this far
+                                          #     out from the centre of the face to look at next
     ):
         super().__init__()
         self.render_mode = render_mode
@@ -97,6 +134,8 @@ class Docking6dofEnv(gym.Env):
         self.inspect, self.inspect_required = inspect, inspect_required
         self.w_inspect = w_inspect
         self.inspector = Inspector(half=self.sim.target_half, r_max=inspect_range) if inspect else None
+        self.view_dist = view_dist
+        self.goal_face = None                 # face (index) the chaser is sent to look at; None = go and dock
         
         
         # 6 actions: force (3) then torque (3), both in the CHASER body frame, in [-1, 1]
@@ -168,14 +207,17 @@ class Docking6dofEnv(gym.Env):
             parts.append(self._omega_t_in_chaser() / OMEGA_SCALE)
             
         if self.guide_obs:
-            parts.append(self._safe_dir(r_g))
+            vp = self._view_point()
+            if vp is None:
+                parts.append(self._safe_dir(r_g))
+            else:   # inspecting: the safe path to the next viewing spot instead of to the port
+                parts.append(wrap_dir(r_g - self._centre_g(), vp - self._centre_g(), self.keep_r))
             
         if self.inspect:
             s = self.sim
             G = att.quat_to_matrix(s.q_t) @ att.quat_to_matrix(Q_DOCK)   # goal frame -> LVLH
-            face = None if self._inspected() else self.inspector.next_face(self._camera()[0],
-                                                                            att.quat_to_matrix(s.q_t))
-            look = np.zeros(3) if face is None else G.T @ face          # zeros = done, go and dock
+            look = (np.zeros(3) if self.goal_face is None                # zeros = done, go and dock
+                    else G.T @ att.quat_to_matrix(s.q_t) @ FACE_NORMALS[self.goal_face])
             parts += [[self.inspector.coverage], look]
             
         return np.concatenate(parts).astype(np.float32)
@@ -247,7 +289,35 @@ class Docking6dofEnv(gym.Env):
 
     # a helper used in BOTH reset() and step()
     def _progress_dist(self, r_g):
+        vp = self._view_point()
+        if vp is not None:    # inspecting: progress = getting closer to the next viewing spot (round the target)
+            return wrap_dist(r_g - self._centre_g(), vp - self._centre_g(), self.keep_r)
         return self._around_dist(r_g) if self.progress_mode == "around" else float(np.linalg.norm(r_g))
+
+    def _centre_g(self):
+        """The target's centre, in the goal frame (relative to the target's port)."""
+        return -att.quat_to_matrix(Q_DOCK).T @ self.sim.target_port_body
+
+    def _update_goal_face(self):
+        """Pick the face to look at next. Keep the current one until it is fully seen (so the goal does
+        not flip between equally unseen faces as the chaser moves); None once the inspection is complete."""
+        if self._inspected():
+            self.goal_face = None
+        elif self.goal_face is None or self.inspector.face_coverage[self.goal_face] >= 1.0:
+            Rt = att.quat_to_matrix(self.sim.q_t)
+            n = self.inspector.next_face(self._camera()[0], Rt)
+            self.goal_face = int(np.argmax(FACE_NORMALS @ Rt.T @ n))
+
+    def _view_point(self):
+        """Goal-frame position of the viewing spot: view_dist out from the target's centre along the goal
+        face's outward normal. None when not inspecting (then progress leads to the port as before)."""
+        if not self.inspect or self.goal_face is None:
+            return None
+        s = self.sim
+        Rt = att.quat_to_matrix(s.q_t)
+        G = Rt @ att.quat_to_matrix(Q_DOCK)
+        vp = self.view_dist * (Rt @ FACE_NORMALS[self.goal_face])    # LVLH, target centre at the origin
+        return G.T @ (vp - Rt @ s.target_port_body)
     
     def _safe_dir(self, r_g):
         """Unit vector, in the goal frame, along the shortest safe path to the port.
@@ -375,6 +445,8 @@ class Docking6dofEnv(gym.Env):
         if self.inspect:
             self.inspector.reset()
             self.inspector.update(*self._camera(), att.quat_to_matrix(s.q_t))   # what it sees at the start is free
+            self.goal_face = None
+            self._update_goal_face()
         self.prev_err = self._err()     
         
         self.prev_dist = self._progress_dist(r_g)                        # for the progress terms
@@ -396,6 +468,9 @@ class Docking6dofEnv(gym.Env):
         if self.inspect:
             new_points = self.inspector.update(*self._camera(), att.quat_to_matrix(self.sim.q_t))
         inspected = self._inspected()
+        prev_goal = self.goal_face
+        if self.inspect:
+            self._update_goal_face()
         
 
         self.steps += 1
@@ -437,6 +512,8 @@ class Docking6dofEnv(gym.Env):
         # ---- reward ---------------------------------------------------------------------
         # ① translation progress (your 3-DoF term): telescopes, so it cannot be farmed
         d_prog = self._progress_dist(r_g)
+        if self.goal_face != prev_goal:
+            self.prev_dist = d_prog     # new viewing spot (or the port): no reward for the jump in distance
     
         progress = self.w_progress * (self.prev_dist - d_prog) / self.pos_scale
         # ② attitude progress (your pointing term): telescopes too

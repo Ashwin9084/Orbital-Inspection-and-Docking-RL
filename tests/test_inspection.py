@@ -77,7 +77,7 @@ def test_next_face_points_at_the_largest_unseen_patch():
 
 
 # ---------------------------------------------------------------- the environment with inspection on
-from rl_docking.docking6_env import Q_DOCK, Docking6dofEnv  # noqa: E402
+from rl_docking.docking6_env import Q_DOCK, Docking6dofEnv, wrap_dir  # noqa: E402
 
 ZERO = np.zeros(6, np.float32)
 
@@ -175,3 +175,47 @@ def test_inspection_curriculum_ramps_the_required_coverage():
     scratch = make_inspection_curriculum()
     b = scratch.unwrapped
     assert b.inspect_required == 0.0 and b.dock_speed == 0.15 and b.spawn_dist == (5.0, 8.0)
+
+
+def test_wrap_dist_and_dir():
+    from rl_docking.docking6_env import wrap_dir, wrap_dist
+    p, e = np.array([-10.0, 0, 0]), np.array([10.0, 0, 0])      # opposite sides of a 3 m ball
+    a = np.arccos(3 / 10)
+    assert np.isclose(wrap_dist(p, e, 3.0), 2 * np.sqrt(91) + 3 * (np.pi - 2 * a))
+    d = wrap_dir(p, e, 3.0)
+    assert abs(d @ np.array([1.0, 0, 0])) < 0.99                  # not straight through the ball
+    p, e = np.array([-10.0, 0, 0]), np.array([-10.0, 6.0, 0])     # in clear view
+    assert np.isclose(wrap_dist(p, e, 3.0), 6.0) and np.allclose(wrap_dir(p, e, 3.0), [0, 1, 0])
+
+
+def test_progress_leads_to_the_face_to_look_at():
+    env = Docking6dofEnv(inspect=True, progress_mode="around", guide_obs=True)
+    env.reset(seed=0)
+    env.inspector.reset()
+    env.inspector.seen[env.inspector.face == 3] = True           # port face seen
+    env.goal_face = None
+    env._update_goal_face()
+    g = env.goal_face
+    assert g is not None and g != 3
+    vp = env._view_point()
+    assert np.isclose(np.linalg.norm(vp - env._centre_g()), env.view_dist)
+    obs = env._obs()
+    G = att.quat_to_matrix(Q_DOCK)
+    assert np.allclose(obs[21:24], G.T @ FACE_NORMALS[g], atol=1e-6)   # look-next = the goal face
+    # the arrow points along the path to the viewing spot, and getting closer to it pays
+    r_g, _ = env._rel_port()
+    assert np.allclose(obs[17:20], wrap_dir(r_g - env._centre_g(), vp - env._centre_g(), env.keep_r), atol=1e-6)
+    d0 = env._progress_dist(r_g)
+    assert d0 > 0
+
+
+def test_goal_face_switch_gives_no_progress_jump():
+    env = Docking6dofEnv(inspect=True, progress_mode="around", keep_out=True)
+    env.reset(seed=0)
+    env.inspector.reset()
+    env.goal_face = 3                                            # port face, about to be seen
+    place(env, [-6.0, 0, 0])
+    env.prev_dist = env._progress_dist(env._rel_port()[0])
+    _, _, _, _, info = env.step(ZERO)
+    assert env.goal_face != 3
+    assert abs(info["reward_terms"]["progress"]) < 1e-3

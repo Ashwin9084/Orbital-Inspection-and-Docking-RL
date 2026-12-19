@@ -1,0 +1,41 @@
+# Inspection, step 1: see every point of the target, then dock. PPO + CaT, starting from the stage-1
+# PPO + CaT agent (seed 1, final weights, 96.8 % docked): it already approaches from anywhere, flies
+# round the target and docks at the real limits, so only the required coverage is ramped (0 -> 100 %).
+# The 4 new observation numbers (coverage, look-next direction) start with zero weights.
+# Exploration noise is kept as trained (the warm-started SCoCaT run did fine without a reset).
+# v2 (after the first run docked early 20/24 times with 8 % seen): while inspecting, progress and the arrow
+# lead to a viewing spot 6 m out from the face to look at next (not to the port); coverage bonus 5 -> 10.
+# Curriculum: 5 % coverage steps, demoted only below 5 % success (test run: with 10 % steps and the
+# usual 20 % demotion, every env went up to 10 % and was knocked back within one update).
+# Same, with the exploration noise reset to 0.25 (the stage-1 agent's is 0.07-0.19): pointing the
+# camera at the target is new behaviour to find.
+algo: ppo
+env_id: Docking6DoFInspect-v0
+eval_env_id: Docking6DoF-v0
+tag: inspect_cat_warm_std
+init_from: results/runs/allaround_cat_sd1/agent.pt
+init_std: 0.25
+env_kwargs: {w_inspect: 10.0, step: 0.05, demote_below: 0.05, ramp_docking: false, max_steps: 3000, w_fuel: 0.002, w_torque: 0.002, w_time: 0.003, cat_p_max: 0.5, cat_margin: 0.8, cat_full_at: 19.0}
+eval_env_kwargs: {spawn_min_deg: 0.0, spawn_cone_deg: 180.0, keep_out: true, rule_zone: 10.0, progress_mode: around, guide_obs: true, inspect: true, max_steps: 3000, w_fuel: 0.002, w_torque: 0.002, w_time: 0.003}
+total_steps: 8000000
+eval_every: 131072
+eval_episodes: 20
+save_every: 1000000
+async_envs: true
+
+gamma: 0.9995
+gae_lambda: 0.995
+num_envs: 8
+num_steps: 1024
+update_epochs: 10
+num_minibatches: 32
+hidden: 64
+n_layers: 2
+lr: 0.0003
+anneal_lr: true
+clip_coef: 0.2
+ent_coef: 0.0
+vf_coef: 0.5
+max_grad_norm: 0.5
+norm_adv: true
+success_critic: false
