@@ -9,6 +9,8 @@ from gymnasium import spaces
 
 from rl_docking import attitude as att
 from rl_docking.mj_docking import LVLHDocking
+from rl_docking.inspection import Inspector
+
 
 
 OMEGA_SCALE = 0.1 ## rad/s
@@ -68,7 +70,12 @@ class Docking6dofEnv(gym.Env):
         keep_r: float = 3.0,               # [m] keep-out ball for "around": clears the cube corner (1.73 m)
                                    #     plus the chaser's reach (0.76 m)   
         guide_obs: bool = False,
-        w_time: float = 0.0
+        w_time: float = 0.0,
+        
+        inspect: bool = False,            # True: the camera must see the whole target before a dock counts
+        inspect_required: float = 1.0,    # fraction of the surface to see first (the curriculum ramps 0 -> 1)
+        w_inspect: float = 5.0,           # total bonus for seeing the whole surface (spread over the points)
+        inspect_range: float = 15.0      # [m] the camera sees nothing further away than this
     ):
         super().__init__()
         self.render_mode = render_mode
@@ -86,14 +93,18 @@ class Docking6dofEnv(gym.Env):
         self.guide_obs = guide_obs
         self.w_time = w_time
         
-
+        ## Initialization for the inspector
+        self.inspect, self.inspect_required = inspect, inspect_required
+        self.w_inspect = w_inspect
+        self.inspector = Inspector(half=self.sim.target_half, r_max=inspect_range) if inspect else None
+        
         
         # 6 actions: force (3) then torque (3), both in the CHASER body frame, in [-1, 1]
         self.action_space = spaces.Box(-1.0, 1.0, shape=(6,), dtype=np.float32)
         # obs: position (3) + velocity (3) + direction (3) + log-distance (1)  [translation, "rich"]
         #      + attitude error, canonical quaternion (4) + relative spin (3)   [attitude]
         #      + target spin seen from the chaser (3), moving target only
-        n_obs = 17 + (3 if self.moving else 0) + (3 if self.guide_obs else 0)
+        n_obs = 17 + (3 if self.moving else 0) + (3 if self.guide_obs else 0) + (4 if self.inspect else 0)        
         self.observation_space = spaces.Box(-np.inf, np.inf, shape=(n_obs,), dtype=np.float32)
         self.steps = 0
         
@@ -111,6 +122,8 @@ class Docking6dofEnv(gym.Env):
         
         self.progress_mode, self.keep_r = progress_mode, keep_r
         
+        
+
     def _goal_quat(self):
         return att.quat_mul(self.sim.q_t, Q_DOCK) ## THIS IS THE GOAL
     
@@ -156,6 +169,15 @@ class Docking6dofEnv(gym.Env):
             
         if self.guide_obs:
             parts.append(self._safe_dir(r_g))
+            
+        if self.inspect:
+            s = self.sim
+            G = att.quat_to_matrix(s.q_t) @ att.quat_to_matrix(Q_DOCK)   # goal frame -> LVLH
+            face = None if self._inspected() else self.inspector.next_face(self._camera()[0],
+                                                                            att.quat_to_matrix(s.q_t))
+            look = np.zeros(3) if face is None else G.T @ face          # zeros = done, go and dock
+            parts += [[self.inspector.coverage], look]
+            
         return np.concatenate(parts).astype(np.float32)
 
     def _hits_body(self, r_g):  # r_g kept for the call site; the check uses the chaser's centre
@@ -278,6 +300,33 @@ class Docking6dofEnv(gym.Env):
         
         return v / np.linalg.norm(v)
 
+    ## some helpers for inspection
+    def _camera(self):
+        """Camera position (relative to the target centre) and viewing direction, both in LVLH.
+        The camera sits at the chaser's docking port and looks along the port axis."""
+        s = self.sim
+        Rc = att.quat_to_matrix(s.q_c)
+        return s.pos + Rc @ s.chaser_port_body, Rc @ s.chaser_port_axis
+
+    def _inspected(self):
+        return (not self.inspect) or self.inspector.complete(self.inspect_required)
+
+    def _cam_err(self):
+        """[rad] Angle between where the camera looks and the target's centre. 0 = looking right at it."""
+        c, axis = self._camera()
+        to_target = -c / max(np.linalg.norm(c), 1e-9)          # target centre is the LVLH origin
+        return float(np.arccos(np.clip(axis @ to_target, -1.0, 1.0)))
+
+    def _err(self):
+        """The attitude error the reward works on: camera on the target while inspecting, the docking
+        attitude once inspection is done (or when inspection is off)."""
+        if self._inspected():
+            return att.attitude_error_angle(att.IDENTITY, self._att_error())
+        return self._cam_err()
+    
+    
+
+    
     # ------------------------------------------------------------------ reset
     def _random_axis(self):
         a = self.np_random.normal(size=3)
@@ -320,8 +369,16 @@ class Docking6dofEnv(gym.Env):
         self.steps = 0
         self.fuel = 0.0
         r_g, _ = self._rel_port()
+        
+        
+        ##Resetting the inspector
+        if self.inspect:
+            self.inspector.reset()
+            self.inspector.update(*self._camera(), att.quat_to_matrix(s.q_t))   # what it sees at the start is free
+        self.prev_err = self._err()     
+        
         self.prev_dist = self._progress_dist(r_g)                        # for the progress terms
-        self.prev_err = att.attitude_error_angle(att.IDENTITY, self._att_error())
+
         return self._obs(), {}
     
     
@@ -332,12 +389,26 @@ class Docking6dofEnv(gym.Env):
         torque = a[3:] * self.tau_max                                    # [N m], chaser body frame
         r_prev, _ = self._rel_port()
         self.sim.step(force, torque)
+        
+        ## inspection after stepping
+        was_inspected = self._inspected()
+        new_points = 0
+        if self.inspect:
+            new_points = self.inspector.update(*self._camera(), att.quat_to_matrix(self.sim.q_t))
+        inspected = self._inspected()
+        
+
         self.steps += 1
         self.fuel += np.linalg.norm(a[:3]) * self.u_max * self.dt        # delta-v used [m/s]
 
         r_g, v_g = self._rel_port()
         dist = np.linalg.norm(r_g)
-        err = att.attitude_error_angle(att.IDENTITY, self._att_error())  # [rad], 0 = lined up
+        
+        err = att.attitude_error_angle(att.IDENTITY, self._att_error())  # docking error (dock check uses this)
+        err_shaped = self._err()                                         # what the attitude reward works on
+        if inspected and not was_inspected:
+            self.prev_err = err_shaped      # switched from camera to docking attitude: no reward for the jump
+        
         spin = np.linalg.norm(self._omega_rel())
             
         
@@ -358,7 +429,8 @@ class Docking6dofEnv(gym.Env):
         closing = v_g[0]                                  # speed along the approach axis
         docked_ok = (lateral < self.dock_pos_tol and closing < self.dock_speed
                      and err < self.dock_att and spin < self.dock_omega)
-        success = bool(contact and docked_ok and not hit_body)
+        success = bool(contact and docked_ok and not hit_body and inspected)
+        early_dock = bool(contact and docked_ok and not hit_body and not inspected)
         crash = bool((contact and not docked_ok) or hit_body)
         out_of_bounds = bool(dist > self.max_dist)
         
@@ -368,8 +440,10 @@ class Docking6dofEnv(gym.Env):
     
         progress = self.w_progress * (self.prev_dist - d_prog) / self.pos_scale
         # ② attitude progress (your pointing term): telescopes too
-        att_progress = self.w_att * (self.prev_err - err)
-        self.prev_dist, self.prev_err = d_prog, err
+        att_progress = self.w_att * (self.prev_err - err_shaped)
+        self.prev_dist, self.prev_err = d_prog, err_shaped
+        inspect_bonus = self.w_inspect * new_points / self.inspector.n_points if self.inspect else 0.0        
+
         # ③ fuel and torque costs
         fuel_pen = -self.w_fuel * np.linalg.norm(a[:3])
         torque_pen = -self.w_torque * np.abs(a[3:]).sum()
@@ -385,8 +459,8 @@ class Docking6dofEnv(gym.Env):
             
         ## time penalty
         time_pen = -self.w_time
-        reward = float(progress + att_progress + fuel_pen + torque_pen + time_pen + terminal)
-        terminated = success or crash or out_of_bounds
+        reward = float(progress + att_progress + fuel_pen + torque_pen + time_pen + inspect_bonus + terminal)        
+        terminated = success or crash or out_of_bounds or early_dock   # an early dock ends it, no bonus
         truncated = (self.steps >= self.max_steps) and not terminated
 
 
@@ -400,7 +474,7 @@ class Docking6dofEnv(gym.Env):
         cone_allow = max(self.tan_cone * along, self.dock_pos_tol)
         glide_viol = max(0.0, speed - glide_limit) / glide_limit     # 0 = obeyed, 1 = twice the limit
         cone_viol = max(0.0, lateral - cone_allow) / cone_allow
-        in_zone = self.rule_zone is None or (r_g[0] < 0.0 and dist < self.rule_zone)
+        in_zone = (self.rule_zone is None or (r_g[0] < 0.0 and dist < self.rule_zone)) and inspected
         if not in_zone:
             glide_viol = cone_viol = 0.0                  # outside the approach zone: only "don't hit it"
         costs = {"cone": float(cone_viol > 0), "glide": float(glide_viol > 0)}
@@ -421,11 +495,14 @@ class Docking6dofEnv(gym.Env):
             "dist": dist, "lateral": lateral, "closing_speed": closing,
             "err_deg": float(np.degrees(err)), "spin": spin, "fuel": self.fuel,
             "reward_terms": {"progress": progress, "att_progress": att_progress, "fuel": fuel_pen,
-                             "torque": torque_pen, "terminal": terminal},
+                             "torque": torque_pen, "terminal": terminal,
+                             "inspect": inspect_bonus},
                         "speed": speed,
             "costs": costs, 
             "violations": {"cone": cone_viol, "glide": glide_viol}, 
             "cat_delta": cat_delta,
+            "early_dock": early_dock,
+            "coverage": self.inspector.coverage if self.inspect else 1.0,
         }
 
        
