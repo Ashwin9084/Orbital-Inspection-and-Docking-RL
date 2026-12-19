@@ -19,16 +19,16 @@ Final policies without exploration noise, on 400 starts none of them trained on:
 | Agent | Docked | 0–30° | 30–90° | 90–150° | 150–180° (behind) | Time | Fuel (Δv) | Steps over the glide slope* |
 |---|---|---|---|---|---|---|---|---|
 | PPO | 64 % | 71 % | 70 % | 59 % | 54 % | 4.9 min | 230 cm/s | 165 |
-| **PPO + CaT** | **94 %** | 100 % | 91 % | 86 % | 100 % | 9.9 min | **41 cm/s** | **102** |
+| **PPO + CaT** (2 seeds) | **95.5 ± 1.3 %** | 100 % | 94 % | 91 % | 97 % | 9.5 min | **50 cm/s** | **99** |
 | PPO + CaT, then SCoCaT | 93 % | 100 % | 85 % | 93 % | 95 % | 11.3 min | 57 cm/s | 125 |
 
-\* in the last 10 m in front of the port, where the approach rules apply. One training seed per row.
+\* in the last 10 m in front of the port, where the approach rules apply. PPO and PPO + CaT, then SCoCaT: one training seed; PPO + CaT: mean of 2 seeds (dots in the chart are single seeds).
 
 ### What the results show
 
-- **Constraints as terminations make the fly-around work.** PPO + CaT docks 94 % of the time from anywhere around the target, 100 % from directly behind it, and uses about 5× less fuel than plain PPO.
+- **Constraints as terminations make the fly-around work.** PPO + CaT docks 95.5 % of the time from anywhere around the target (94 % and 97 % for its two seeds), 97 % from directly behind it, and uses about 5× less fuel than plain PPO.
 - **Plain PPO learns to go round but rushes.** It reaches the port in about 5 minutes and every failure is a crash at the port: too fast, too far off the axis or still turning. CaT's terminations near the port force a slower, straighter arrival, and that is what docks.
-- **SCoCaT needs a head start here.** From scratch it never got past the easiest stage of the curriculum (0 promotions in 5M steps). Started from the trained CaT agent it docks about as often (93 %), with slightly more fuel and glide-slope violations.
+- **SCoCaT needs a head start here.** From scratch it never got past the easiest stage of the curriculum (0 promotions in 5M steps). Started from a trained CaT agent (seed 0, 94 %) it docks about as often (93 %), with slightly more fuel and glide-slope violations.
 - **Every failure is a crash at the port or into the target.** No agent flew away or waited out the episode.
 
 ## How it was made to work
@@ -43,9 +43,9 @@ The task changes from the 6-DoF repository were small; getting agents to learn i
 
 ## Caveats
 
-- **One training seed per agent.** A second PPO + CaT seed reached 95–100 % in its training evaluations; the full multi-seed comparison will be run once inspection is added.
+- **Few training seeds**: two for PPO + CaT, one for the others; the full multi-seed comparison will be run once inspection is added.
 - **Still target only.** The agents were not trained on a tumbling target (whose spin is part of the observation), so they cannot be evaluated on one.
-- **The approach rules are still broken at times.** PPO + CaT is above the glide slope for about 100 of its last steps near the port; CaT's 6-DoF counterpart was similar.
+- **The approach rules are still broken at times.** PPO + CaT is above the glide slope for about 100 of its steps in the last 10 m; CaT's 6-DoF counterpart was similar.
 - **The GIFs show chosen starts.** Starts are searched until PPO + CaT docks and, in the comparison, plain PPO does not; plain PPO docks 54 % of the time from behind.
 
 ## The problem
