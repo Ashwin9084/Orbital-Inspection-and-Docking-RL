@@ -1,5 +1,6 @@
-# Inspection as its own agent: from 10-30 m anywhere around the target, see every point of it, without
-# touching it. Success (+20) = inspection complete; then the stage-1 PPO + CaT agent docks.
+# Inspection as its own agent: from 30-50 m anywhere around the target (outside the camera's 15 m range),
+# fly in and see every point of it from viewing spots 12 m out, without touching it. The inspection ends
+# 12 m out, inside the 10-30 m the docking agent was evaluated from. Success (+20) = inspection complete; then the stage-1 PPO + CaT agent docks.
 # Why (single-agent runs, started from the stage-1 agent): it saw 35 % and then parked in front of the
 # port for the rest of the episode, or flew into the target; "go to the port" was too strong to unlearn.
 # Plain PPO from scratch, no curriculum: the approach rules only apply after the inspection, so there is
@@ -8,8 +9,8 @@ algo: ppo
 env_id: Docking6DoF-v0
 eval_env_id: Docking6DoF-v0
 tag: inspector_ppo
-env_kwargs: {spawn_min_deg: 0.0, spawn_cone_deg: 180.0, keep_out: true, rule_zone: 10.0, progress_mode: around, guide_obs: true, inspect: true, inspect_only: true, w_inspect: 10.0, max_steps: 3000, w_fuel: 0.002, w_torque: 0.002, w_time: 0.003}
-eval_env_kwargs: {spawn_min_deg: 0.0, spawn_cone_deg: 180.0, keep_out: true, rule_zone: 10.0, progress_mode: around, guide_obs: true, inspect: true, inspect_only: true, w_inspect: 10.0, max_steps: 3000, w_fuel: 0.002, w_torque: 0.002, w_time: 0.003}
+env_kwargs: {spawn_min_deg: 0.0, spawn_cone_deg: 180.0, keep_out: true, rule_zone: 10.0, progress_mode: around, guide_obs: true, inspect: true, inspect_only: true, w_inspect: 10.0, spawn_dist: [30.0, 50.0], view_dist: 12.0, max_steps: 4000, w_fuel: 0.002, w_torque: 0.002, w_time: 0.003}
+eval_env_kwargs: {spawn_min_deg: 0.0, spawn_cone_deg: 180.0, keep_out: true, rule_zone: 10.0, progress_mode: around, guide_obs: true, inspect: true, inspect_only: true, w_inspect: 10.0, spawn_dist: [30.0, 50.0], view_dist: 12.0, max_steps: 4000, w_fuel: 0.002, w_torque: 0.002, w_time: 0.003}
 total_steps: 6000000
 eval_every: 131072
 eval_episodes: 20
