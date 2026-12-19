@@ -1,4 +1,125 @@
 # Orbital Inspection and Docking RL 🛰️
 
-Work in progress: learning to fly around a tumbling target safely, inspect it, then dock.
-Builds on [6-DoF-Orbital-Docking](https://github.com/Ashwin9084/6-DoF-Orbital-Docking).
+![PPO + CaT flies round the target and docks, starting in front of it, beside it and behind it](results/media/flyaround.gif)
+
+![From the same start behind the target: plain PPO cuts in and crashes, PPO + CaT goes round and docks](results/media/ppo_vs_cat_behind.gif)
+
+A chaser spacecraft starts anywhere around a target in orbit, in front of its docking port, beside it or directly behind it, and has to fly round the target without touching it and then dock, controlling both its position and its attitude (6 degrees of freedom). This repository teaches reinforcement learning agents (PPO, and PPO with constraints as terminations) to do that; it is the first stage towards inspecting a target before docking with it.
+
+It builds on [6-DoF-Orbital-Docking](https://github.com/Ashwin9084/6-DoF-Orbital-Docking), where every controller, learned or classical, docked 0 % of the time from behind the target.
+
+In the GIFs, the dotted line is the path flown, the translucent ghost is the docked pose and the red ring and probe are the two docking ports. The camera looks side-on to each manoeuvre.
+
+## Results
+
+![Docking success by start direction and fuel used](results/allaround.png)
+
+Final policies without exploration noise, on 400 starts none of them trained on: 100 in each band of angle off the port axis, 10 to 30 m from the port, still target, real docking limits (within 10 cm, under 2 cm/s, within 5°, relative spin under 0.01 rad/s).
+
+| Agent | Docked | 0–30° | 30–90° | 90–150° | 150–180° (behind) | Time | Fuel (Δv) | Steps over the glide slope* |
+|---|---|---|---|---|---|---|---|---|
+| PPO | 64 % | 71 % | 70 % | 59 % | 54 % | 4.9 min | 230 cm/s | 165 |
+| **PPO + CaT** | **94 %** | 100 % | 91 % | 86 % | 100 % | 9.9 min | **41 cm/s** | **102** |
+| PPO + CaT, then SCoCaT | 93 % | 100 % | 85 % | 93 % | 95 % | 11.3 min | 57 cm/s | 125 |
+
+\* in the last 10 m in front of the port, where the approach rules apply. One training seed per row.
+
+### What the results show
+
+- **Constraints as terminations make the fly-around work.** PPO + CaT docks 94 % of the time from anywhere around the target, 100 % from directly behind it, and uses about 5× less fuel than plain PPO.
+- **Plain PPO learns to go round but rushes.** It reaches the port in about 5 minutes and every failure is a crash at the port: too fast, too far off the axis or still turning. CaT's terminations near the port force a slower, straighter arrival, and that is what docks.
+- **SCoCaT needs a head start here.** From scratch it never got past the easiest stage of the curriculum (0 promotions in 5M steps). Started from the trained CaT agent it docks about as often (93 %), with slightly more fuel and glide-slope violations.
+- **Every failure is a crash at the port or into the target.** No agent flew away or waited out the episode.
+
+## How it was made to work
+
+The task changes from the 6-DoF repository were small; getting agents to learn it took many attempts. The full list, with what each attempt showed: **[docs/flyaround_changes.md](docs/flyaround_changes.md)**. The changes that mattered:
+
+1. **Progress measured round the target.** The progress reward uses the length of the shortest path round a 3 m keep-out sphere to a point 2 m in front of the port, then straight in, instead of the straight-line distance, which points through the target from behind.
+2. **The safe direction in the observation.** The agent sees a unit vector along that shortest safe path, as inspection agents are given the direction to the largest unseen part of the target ([Dunlap et al.](https://arxiv.org/abs/2412.10530)). With only the reward, no agent found the way round.
+3. **Training from scratch with starts from all round the target**, as in SCoCaT's full-sphere starts. Fine-tuning a trained docking agent kept its habit of flying straight at the port, into the target, and from behind it backed off to the natural resting spot behind the target and waited.
+4. **A small cost per second.** Without it, waiting behind the target cost nothing, so a failed attempt (−10) was worse than not trying.
+5. **A truly easy start to the curriculum.** Close starts with lenient docking limits on every check: closing speed, offset, attitude and spin. Two runs never docked once because one limit (speed, then spin) was still strict.
+
+## Caveats
+
+- **One training seed per agent.** A second PPO + CaT seed reached 95–100 % in its training evaluations; the full multi-seed comparison will be run once inspection is added.
+- **Still target only.** The agents were not trained on a tumbling target (whose spin is part of the observation), so they cannot be evaluated on one.
+- **The approach rules are still broken at times.** PPO + CaT is above the glide slope for about 100 of its last steps near the port; CaT's 6-DoF counterpart was similar.
+- **The GIFs show chosen starts.** Starts are searched until PPO + CaT docks and, in the comparison, plain PPO does not; plain PPO docks 54 % of the time from behind.
+
+## The problem
+
+```mermaid
+flowchart LR
+    A[Chaser: 100 kg box<br/>thrust 1 N per axis<br/>wheels 0.1 N m per axis] -->|10 to 30 m from the port,<br/>0 to 180 deg off its axis| B[Target: 1000 kg, 2 m cube<br/>with solar panels, held still]
+    B --> C{Touch}
+    C -->|ports meet within 10 cm, under 2 cm/s,<br/>within 5 deg, spin under 0.01 rad/s| D[Docked +20]
+    C -->|ports meet outside the limits,<br/>or the chaser touches the target body| E[Crash -10]
+```
+
+- **Physics**: MuJoCo in the local orbital frame (400 km orbit) with the Clohessy-Wiltshire forces and the frame's rotation added, as in [6-DoF-Orbital-Docking](https://github.com/Ashwin9084/6-DoF-Orbital-Docking#the-problem).
+- **Actions**: 6 numbers in [−1, 1]: thrust along and torque about the chaser's three body axes. One step is 1 s; an episode lasts at most 3000 s (50 minutes).
+- **Observation** (20 numbers): those of the 6-DoF repository (port-to-port position and velocity, distance, attitude error, relative spin) plus the unit direction along the shortest safe path to the port.
+- **Reward**: progress along the safe path (+10 per 30 m), progress in attitude, small costs for thrust, torque and time (0.003 per second), +20 for docking, −10 for a crash, −50 for flying more than 60 m away.
+- **Approach rules**: within the last 10 m in front of the port, stay inside a 30° cone around the port axis and under a glide slope (speed ≤ 0.5 cm/s + 0.002/s × distance along the axis). Elsewhere the only rule is not to touch the target.
+
+## Methods
+
+| Agent | Settings ([configs/](configs)) |
+|---|---|
+| PPO | [allaround_ppo.yaml](configs/allaround_ppo.yaml): PPO from scratch with the all-round curriculum, γ 0.9995, λ 0.995, costs 0.002, 8M steps |
+| PPO + CaT | [allaround_cat.yaml](configs/allaround_cat.yaml): + constraints as terminations (p_max 0.5, against 80 % of the limits), 10M steps |
+| PPO + CaT, then SCoCaT | [allaround_scocat_from_cat.yaml](configs/allaround_scocat_from_cat.yaml): starts from the PPO + CaT agent, adds SCoCaT's success critic, 6M more steps |
+
+- **Curriculum**: starts come from all round the target from the first episode. Only the distance (5–8 m up to 10–30 m), the docking limits (from 50 cm, 15 cm/s, 20°, 0.2 rad/s down to the real ones) and the strength of CaT are ramped, one step whenever half of the last 30 episodes docked.
+- **CaT** and **SCoCaT** work as in the [6-DoF repository](https://github.com/Ashwin9084/6-DoF-Orbital-Docking#methods): a rule violation ends the episode with a probability that grows with its size (a soft termination in PPO's advantage), and SCoCaT adds a critic that predicts docking.
+
+## Code layout
+
+```
+src/rl_docking/
+  docking6_env.py         the 6-DoF environment, with progress round the target (progress_mode),
+                          the safe direction (guide_obs), the keep-out body and the rule zone
+  docking6_curriculum.py  curricula; make_allaround_curriculum is the one used here (Docking6DoFAllAround-v0)
+  mj_docking.py           MuJoCo physics in the orbital frame
+  algos/ppo.py            PPO with CaT and the SCoCaT success critic
+configs/                  allaround_*.yaml (this repository); flyaround_*.yaml (earlier attempts)
+scripts/
+  eval_allaround.py       400 starts per agent -> results/allaround/
+  figures_allaround.py    the chart and tables
+  animate_flyaround.py    MuJoCo-rendered fly-around GIFs
+results/runs/             the trained agents (weights, config, training log)
+docs/flyaround_changes.md every change tried, and why
+tests/                    physics, environment, fly-around and PPO tests
+```
+
+## Run it
+
+```bash
+uv sync
+uv run python -m pytest -q tests                                   # 111 tests
+
+# train (about 2 hours on 8 CPU cores; async_envs runs one environment per process)
+uv run python -m rl_docking.train --config configs/allaround_cat.yaml --seed 0 --cpu
+uv run python -m rl_docking.train --config configs/allaround_scocat_from_cat.yaml --seed 0 --cpu \
+    --set init_from=results/runs/allaround_cat_sd0/agent.pt
+
+# evaluate, chart, animate
+uv run python scripts/eval_allaround.py results/runs/allaround_*
+uv run python scripts/figures_allaround.py
+uv run python scripts/animate_flyaround.py --runs results/runs/allaround_cat_sd0 --bands 0-30 70-110 150-180 \
+    --out results/media/flyaround.gif
+```
+
+## References
+
+- E. Todorov, T. Erez, Y. Tassa, *MuJoCo: A physics engine for model-based control*, IROS 2012.
+- W. H. Clohessy, R. S. Wiltshire, *Terminal guidance system for satellite rendezvous*, Journal of the Aerospace Sciences, 1960.
+- J. Schulman et al., *Proximal Policy Optimization Algorithms*, 2017. [arXiv:1707.06347](https://arxiv.org/abs/1707.06347)
+- E. Chane-Sane et al., *CaT: Constraints as Terminations for Legged Locomotion*, 2024. [arXiv:2403.18765](https://arxiv.org/abs/2403.18765)
+- SCoCaT: success-conditioned constraints as terminations for spacecraft docking (paper under review). Code: [snt-spacer/scocat-cstr-RL-docking](https://github.com/snt-spacer/scocat-cstr-RL-docking)
+- A. Y. Ng, D. Harada, S. Russell, *Policy invariance under reward transformations: Theory and application to reward shaping*, ICML 1999.
+- K. Dunlap, N. Hamilton, K. L. Hobbs, *Deep Reinforcement Learning for Scalable Multiagent Spacecraft Inspection*, 2024. [arXiv:2412.10530](https://arxiv.org/abs/2412.10530)
+- D. van Wijk, K. Dunlap, M. Majji, K. L. Hobbs, *Deep Reinforcement Learning for Autonomous Spacecraft Inspection using Illumination*, AAS/AIAA Astrodynamics Specialist Conference 2023. [arXiv:2308.02743](https://arxiv.org/abs/2308.02743)
+- A. El-Hariry, A. Orsula, M. Geist, M. Olivares-Mendez, *RL-AVIST: Reinforcement Learning for Autonomous Visual Inspection of Space Targets*, 2025. [arXiv:2510.22699](https://arxiv.org/abs/2510.22699)

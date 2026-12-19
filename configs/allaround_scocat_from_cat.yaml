@@ -1,5 +1,5 @@
 # PPO + SCoCaT started from a trained all-around PPO + CaT agent (two stages): policy and value network
-# from CaT (--set init_from=<CaT run>/agent_best.pt), the success critic starts fresh. From scratch,
+# from CaT (--set init_from=<CaT run>/agent.pt, the final weights), the success critic starts fresh. From scratch,
 # SCoCaT can stall: its success critic sees no docks for millions of steps. Same setup as
 # allaround_scocat.yaml otherwise; the curriculum ramps up again quickly as the agent already docks.
 algo: ppo
