@@ -2,7 +2,7 @@
 
 ![Starting 30-50 m behind the target, the inspector flies round it with its camera held on the target (points turn green once the camera has seen them), then the docking agent docks](results/media/inspect_dock_behind_pointed.gif)
 
-A chaser spacecraft starts 30 to 50 m from a target in orbit, anywhere around it, flies in, **looks at every part of the target's surface with its camera**, and then **docks**, controlling both its position and its attitude (6 degrees of freedom). Two reinforcement learning agents share the work: an **inspector** (PPO) chooses where to fly while a simple pointing controller keeps its camera on the target, until the whole surface has been seen; then a **docking agent** (PPO with constraints as terminations, CaT, then SCoCaT) takes over all six controls and docks. The switch between them is the only hand-written rule.
+A chaser spacecraft starts 30 to 50 m from a target in orbit, anywhere around it, flies in, **looks at every part of the target's surface with its camera**, and then **docks**, controlling both its position and its attitude (6 degrees of freedom). Two reinforcement learning agents share the work: an **inspector** (PPO) flies the chaser round the target, its camera kept pointed at the target (whose position is known), until the whole surface has been seen; then a **docking agent** (PPO with constraints as terminations, CaT, then SCoCaT) takes over all six controls and docks. The switch between them is the only hand-written rule.
 
 This is an exploratory teaser: two inspector training seeds, results for each.
 
@@ -10,16 +10,16 @@ This is an exploratory teaser: two inspector training seeds, results for each.
 
 | Inspector (docking agent: PPO + CaT, then SCoCaT) | Inspected | Docked | 0–30° | 30–90° | 90–150° | 150–180° (behind) | Inspection | Inspection fuel (Δv) | Turn rate while inspecting |
 |---|---|---|---|---|---|---|---|---|---|
-| **PPO flight + pointing controller, seed 1** | 94 % | **92 %** | 100 % | 100 % | 76 % | 92 % | **8.3 min** | **2.9 m/s** | **0.02 rad/s** |
-| PPO flight + pointing controller, seed 0 | 91 % | 83.5 % | 100 % | 90 % | 76 % | 68 % | 8.2 min | 2.9 m/s | 0.02 rad/s |
+| **PPO, camera kept on the target, seed 1** | 94 % | **92 %** | 100 % | 100 % | 76 % | 92 % | **8.3 min** | **2.9 m/s** | **0.02 rad/s** |
+| PPO, camera kept on the target, seed 0 | 91 % | 83.5 % | 100 % | 90 % | 76 % | 68 % | 8.2 min | 2.9 m/s | 0.02 rad/s |
 | PPO turning itself (seed 0 of 3) | 98 % | 96.5 % | 100 % | 94 % | 96 % | 96 % | 13.6 min | 7.1 m/s | 0.23 rad/s |
 
 200 starts none of the agents trained on (50 per band of angle off the port axis), 30–50 m from the target, real docking limits; a dock counts only after every one of the 150 surface points has been seen. The docking agent is the stage-1 agent below, unchanged.
 
-- **Inspection is now steady and cheap.** With the controller turning the chaser, the camera stays on the target and the chaser turns about 13× more slowly than when the agent turned itself. It sees the whole target in about 8 minutes instead of 14, on about 60 % less fuel.
+- **Inspection is now steady and cheap.** With the camera kept pointed at the target and the chaser turns about 13× more slowly than when the agent turned itself. It sees the whole target in about 8 minutes instead of 14, on about 60 % less fuel.
 - **Both training seeds learned it** (in 4M steps), against one of three for the inspector that turned itself.
 - **It docks less often**: 92 % and 83.5 % against 96.5 %. Seed 1 fails mostly during inspection (12 of its 16 failures: flying out of bounds or touching the target, mostly from beside or behind). Seed 0 crashes after 15 of its 182 handovers: it hands over moving at about 18 cm/s with its port about 100° from the docking attitude, and the docking agent clips the target while turning round.
-- **Why a pointing controller.** Turning itself, the inspector learned to spin like a lighthouse (about 2 turns a minute, the camera a median 85° off the target), sweeping the camera round and catching points as they passed ([GIF](results/media/inspect_dock_behind.gif)). A cost on pointing away, CaT limits on the turn rate, motion blur (no points seen while turning fast) and a curriculum on the coverage required each failed to stop it: the best still turned at 0.2 rad/s. With the turning left to a controller, the agent only chooses the path, as in many real inspection designs.
+- **Why the camera is kept on the target.** Turning itself, the inspector learned to spin like a lighthouse (about 2 turns a minute, the camera a median 85° off the target), sweeping the camera round and catching points as they passed ([GIF](results/media/inspect_dock_behind.gif)). A cost on pointing away, CaT limits on the turn rate, motion blur (no points seen while turning fast) and a curriculum on the coverage required each failed to stop it: the best still turned at 0.2 rad/s. With the camera kept pointed at the target, the agent only chooses the path, as in many real inspection designs.
 - **One agent for both tasks did not work.** Started from the docking agent's weights, a single agent docked early (20 of 24 test flights, after seeing 8 % of the target), and after rewarding the way to the next unseen face instead of the port, it saw at most about a third of the target before parking in front of the port or running out of time.
 
 ![Starting beside the target](results/media/inspect_dock_side_pointed.gif)
@@ -38,7 +38,7 @@ The CaT agent crashes after about one in five handovers: from the inspector's ha
 
 - **Camera**: on the chaser's docking port, looking along the port axis, 40° field of view, sees 0.5–15 m. **Motion blur**: nothing is seen while the chaser turns faster than 0.05 rad/s.
 - **What counts as seen**: 150 points, a 5 × 5 grid on each face of the target. A point is seen when it is in range, inside the field of view and on a face turned towards the camera at most 70° off straight-on (for a box that is also the whole occlusion test). Seen points stay seen.
-- **Pointing controller**: while inspecting, it sets the chaser's torque to turn the camera towards the target's centre at up to 0.04 rad/s, with no roll; the agent's torque commands are ignored. In tests it holds the camera within 1° of the target.
+- **Camera pointing**: while inspecting, the chaser's torque is set by a simple feedback rule that turns the camera towards the target's centre at up to 0.04 rad/s, with no roll; the agent's torque commands are ignored. In tests it holds the camera within 1° of the target.
 - **Inspector**: chooses the thrust. Starts 30–50 m out (beyond the camera's range), succeeds (+20) when every point has been seen, and crashes (−10) if it touches the target at all. Reward: +10 spread over the 150 points; progress along the shortest path round the target to a viewing spot 12 m out from the face with the most unseen points (the same face stays the goal until it is fully seen); small costs for thrust and time. It observes the stage-1 observation plus the fraction seen and the direction of that face, and the safe-path arrow points to the viewing spot. PPO from scratch, 4M steps, with a curriculum on the share of the surface that must be seen: 15 % at first, then up in 5 % steps to 100 % whenever half of the last 30 inspections succeed ([configs/inspector_pointed.yaml](configs/inspector_pointed.yaml)).
 - **Handover**: when the last point is seen, the docking agent takes over all six controls. The environment's first 20 observation numbers are then exactly the stage-1 observation, so the docking agents run unchanged.
 

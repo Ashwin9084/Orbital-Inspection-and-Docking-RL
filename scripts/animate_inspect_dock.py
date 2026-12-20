@@ -147,7 +147,7 @@ def main():
     global DOCK_LABEL, INSPECT_LABEL
     DOCK_LABEL = a.dock_label
     name = a.inspector.name
-    INSPECT_LABEL = ("PPO flight + pointing controller" if "pointed" in name else "PPO + SCoCaT" if "scocat" in name
+    INSPECT_LABEL = ("PPO, camera kept on the target" if "pointed" in name else "PPO + SCoCaT" if "scocat" in name
                      else "PPO + CaT" if "cat" in name else "PPO")
     inspector, docker = E.load(a.inspector, 24), E.load(a.docker, 20)
     lo, hi = map(float, a.band.split("-"))
