@@ -1,28 +1,30 @@
 # Orbital Inspection and Docking RL 🛰️
 
-![Starting 30-50 m behind the target, the inspector flies round it with its camera held on the target (points turn green once the camera has seen them), then the docking agent docks](results/media/inspect_dock_behind_pointed.gif)
+![Starting 30-50 m behind the target, the inspector flies slowly round it with its camera held on the target (points turn green once the camera has looked at them steadily for 10 s), then the docking agent goes to the approach cone and docks](results/media/inspect_dock_behind_calm.gif)
 
-A chaser spacecraft starts 30 to 50 m from a target in orbit, anywhere around it, flies in, **looks at every part of the target's surface with its camera**, and then **docks**, controlling both its position and its attitude (6 degrees of freedom). Two reinforcement learning agents share the work: an **inspector** (PPO) flies the chaser round the target, its camera kept pointed at the target (whose position is known), until the whole surface has been seen; then a **docking agent** (PPO with constraints as terminations, CaT, then SCoCaT) takes over all six controls and docks. The switch between them is the only hand-written rule.
+A chaser spacecraft starts 30 to 50 m from a target in orbit, anywhere around it, flies in, **looks steadily at every part of the target's surface with its camera**, and then **docks**, controlling both its position and its attitude (6 degrees of freedom). Two reinforcement learning agents share the work: an **inspector** (PPO + SCoCaT) flies the chaser slowly round the target, its camera kept pointed at the target (whose position is known), until the whole surface has been seen and the chaser has slowed down; then a **docking agent** (PPO with constraints as terminations, CaT, then SCoCaT) takes over all six controls and docks. The switch between them is the only hand-written rule.
 
-This is an exploratory teaser: two inspector training seeds, results for each.
+This is an exploratory teaser: two inspector training seeds, one fine-tuned further; results for each.
 
 ## Inspect, then dock
 
-| Inspector (docking agent: PPO + CaT, then SCoCaT) | Inspected | Docked | 0–30° | 30–90° | 90–150° | 150–180° (behind) | Inspection | Inspection fuel (Δv) | Turn rate while inspecting |
-|---|---|---|---|---|---|---|---|---|---|
-| **PPO, camera kept on the target, seed 1** | 94 % | **92 %** | 100 % | 100 % | 76 % | 92 % | **8.3 min** | **2.9 m/s** | **0.02 rad/s** |
-| PPO, camera kept on the target, seed 0 | 91 % | 83.5 % | 100 % | 90 % | 76 % | 68 % | 8.2 min | 2.9 m/s | 0.02 rad/s |
-| PPO turning itself (seed 0 of 3) | 98 % | 96.5 % | 100 % | 94 % | 96 % | 96 % | 13.6 min | 7.1 m/s | 0.23 rad/s |
+| Inspector (docking agent: PPO + CaT, then SCoCaT) | Inspected | Docked | 0–30° | 30–90° | 90–150° | 150–180° (behind) | Inspection | Inspection fuel (Δv) | Speed while inspecting / at handover | Turn rate while inspecting |
+|---|---|---|---|---|---|---|---|---|---|---|
+| **PPO + SCoCaT, camera kept on the target, calm** | 92.5 % | **88.5 %** | 100 % | 98 % | 88 % | 68 % | 12.8 min | **2.0 m/s** | **10 / 4 cm/s** | **0.01 rad/s** |
+| PPO, camera kept on the target, seed 1 | 94 % | 92 % | 100 % | 100 % | 76 % | 92 % | 8.3 min | 2.9 m/s | 22 / 18 cm/s | 0.02 rad/s |
+| PPO, camera kept on the target, seed 0 | 91 % | 83.5 % | 100 % | 90 % | 76 % | 68 % | 8.2 min | 2.8 m/s | 21 / 17 cm/s | 0.02 rad/s |
+| PPO turning itself (seed 0 of 3) | 98 % | 96.5 % | 100 % | 94 % | 96 % | 96 % | 13.6 min | 7.1 m/s | 15 / 13 cm/s | 0.23 rad/s |
 
-200 starts none of the agents trained on (50 per band of angle off the port axis), 30–50 m from the target, real docking limits; a dock counts only after every one of the 150 surface points has been seen. The docking agent is the stage-1 agent below, unchanged.
+200 starts none of the agents trained on (50 per band of angle off the port axis), 30–50 m from the target, real docking limits; a dock counts only after every one of the 150 surface points has been seen. The docking agent is the stage-1 agent below, unchanged. The calm inspector is judged by its own, stricter rules (below): each point must be in view for 10 s in a row, and the handover waits until the chaser is under 5 cm/s.
 
-- **Inspection is now steady and cheap.** With the camera kept pointed at the target and the chaser turns about 13× more slowly than when the agent turned itself. It sees the whole target in about 8 minutes instead of 14, on about 60 % less fuel.
-- **Both training seeds learned it** (in 4M steps), against one of three for the inspector that turned itself.
-- **It docks less often**: 92 % and 83.5 % against 96.5 %. Seed 1 fails mostly during inspection (12 of its 16 failures: flying out of bounds or touching the target, mostly from beside or behind). Seed 0 crashes after 15 of its 182 handovers: it hands over moving at about 18 cm/s with its port about 100° from the docking attitude, and the docking agent clips the target while turning round.
-- **Why the camera is kept on the target.** Turning itself, the inspector learned to spin like a lighthouse (about 2 turns a minute, the camera a median 85° off the target), sweeping the camera round and catching points as they passed ([GIF](results/media/inspect_dock_behind.gif)). A cost on pointing away, CaT limits on the turn rate, motion blur (no points seen while turning fast) and a curriculum on the coverage required each failed to stop it: the best still turned at 0.2 rad/s. With the camera kept pointed at the target, the agent only chooses the path, as in many real inspection designs.
+- **The calm inspector flies the way an inspection should look.** Fine-tuned from seed 1 with SCoCaT, it keeps under 10 cm/s near the target, looks at every point steadily for 10 s, and hands over at 4 cm/s instead of 18. It uses 30 % less inspection fuel than seed 1 and 70 % less than the inspector that turned itself, and takes about 13 minutes to inspect.
+- **It docks slightly less often** (88.5 % against 92 % for seed 1). After the handover it docks 96 % of the time; most of its failures are flying out of bounds during inspection from directly behind the target (68 % docked from there). Fine-tuned with CaT instead of SCoCaT, the same inspector docked only 25 %: it mostly ran out of time.
+- **Keeping the camera on the target is what made inspection steady.** Turning itself, the inspector learned to spin like a lighthouse (about 2 turns a minute, the camera a median 85° off the target), sweeping the camera round and catching points as they passed ([GIF](results/media/inspect_dock_behind.gif)). A cost on pointing away, CaT limits on the turn rate, motion blur (no points seen while turning fast) and a curriculum on the coverage required each failed to stop it: the best still turned at 0.2 rad/s. With the camera kept pointed at the target, the agent only chooses the path, as in many real inspection designs, and both training seeds learned it (against one of three for the inspector that turned itself).
 - **One agent for both tasks did not work.** Started from the docking agent's weights, a single agent docked early (20 of 24 test flights, after seeing 8 % of the target), and after rewarding the way to the next unseen face instead of the port, it saw at most about a third of the target before parking in front of the port or running out of time.
 
-![Starting beside the target](results/media/inspect_dock_side_pointed.gif)
+In the GIFs, the white lines are the approach cone in front of the target's port (the docking agent must arrive inside it), the dots behind the chaser are its last 10 positions, and the yellow line is where the camera looks.
+
+![Starting beside the target](results/media/inspect_dock_side_calm.gif)
 
 #### Docking agents (with the inspector that turns itself)
 
@@ -37,18 +39,19 @@ The CaT agent crashes after about one in five handovers: from the inspector's ha
 ### How inspection is modelled
 
 - **Camera**: on the chaser's docking port, looking along the port axis, 40° field of view, sees 0.5–15 m. **Motion blur**: nothing is seen while the chaser turns faster than 0.05 rad/s.
-- **What counts as seen**: 150 points, a 5 × 5 grid on each face of the target. A point is seen when it is in range, inside the field of view and on a face turned towards the camera at most 70° off straight-on (for a box that is also the whole occlusion test). Seen points stay seen.
+- **What counts as seen**: 150 points, a 5 × 5 grid on each face of the target. A point is seen when it is in range, inside the field of view and on a face turned towards the camera at most 70° off straight-on (for a box that is also the whole occlusion test). Seen points stay seen. **Steady look** (calm inspector): a point counts only once it has been in view for 10 s in a row; turning faster than the blur limit starts the count again.
 - **Camera pointing**: while inspecting, the chaser's torque is set by a simple feedback rule that turns the camera towards the target's centre at up to 0.04 rad/s, with no roll; the agent's torque commands are ignored. In tests it holds the camera within 1° of the target.
 - **Inspector**: chooses the thrust. Starts 30–50 m out (beyond the camera's range), succeeds (+20) when every point has been seen, and crashes (−10) if it touches the target at all. Reward: +10 spread over the 150 points; progress along the shortest path round the target to a viewing spot 12 m out from the face with the most unseen points (the same face stays the goal until it is fully seen); small costs for thrust and time. It observes the stage-1 observation plus the fraction seen and the direction of that face, and the safe-path arrow points to the viewing spot. PPO from scratch, 4M steps, with a curriculum on the share of the surface that must be seen: 15 % at first, then up in 5 % steps to 100 % whenever half of the last 30 inspections succeed ([configs/inspector_pointed.yaml](configs/inspector_pointed.yaml)).
-- **Handover**: when the last point is seen, the docking agent takes over all six controls. The environment's first 20 observation numbers are then exactly the stage-1 observation, so the docking agents run unchanged.
+- **Calm inspector**: seed 1, fine-tuned for 3M steps with SCoCaT. A speed limit of 10 cm/s within 15 m of the target is a constraint as termination; the inspection counts as done only once every point has been seen and the chaser is slower than 5 cm/s. The curriculum tightens the speed limit from 35 to 10 cm/s, the handover speed from 25 to 5 cm/s and the steady look from 0 to 10 s ([configs/inspector_pointed_scocat.yaml](configs/inspector_pointed_scocat.yaml)).
+- **Handover**: when inspection is done, the docking agent takes over all six controls. The environment's first 20 observation numbers are then exactly the stage-1 observation, so the docking agents run unchanged.
 
 ### Caveats and next steps (inspection)
 
-- **Two inspector seeds**, with different results (92 % and 83.5 % docked).
-- **The handover is not calm.** The inspector finishes moving at about 18 cm/s, which costs seed 0 most of its docks. Next: count an inspection as done only once the chaser has also slowed down (under about 5 cm/s), and fine-tune.
-- **Inspection still costs about 3× the fuel of docking** (2.9 against 0.9 m/s of Δv).
+- **Few training seeds**: two inspector seeds, with different results (92 % and 83.5 % docked); the calm inspector is one fine-tune of seed 1.
+- **Starts from directly behind are the weak spot** for the calm inspector (68 % docked from there), mostly flying out of bounds while inspecting.
+- **The calm handover is close and turned away from the port** (about 6 m out, the port about 105° from the docking attitude), so docking now costs more fuel (1.6 against 0.9 m/s of Δv). Next: hand over in front of the port.
 - **The port's position is known.** The next step is a target whose port is found only by inspecting it.
-- **The GIFs show chosen starts**: the first start in each band (searched from seed 20000) for which inspection and docking both succeed, with the seed 1 inspector.
+- **The GIFs show chosen starts**: the first start in each band (searched from seed 20000) for which inspection and docking both succeed, with the calm inspector.
 
 ## Stage 1: fly round the target and dock
 
@@ -138,7 +141,8 @@ src/rl_docking/
   docking6_curriculum.py  curricula; make_allaround_curriculum is the one used here (Docking6DoFAllAround-v0)
   mj_docking.py           MuJoCo physics in the orbital frame
   algos/ppo.py            PPO with CaT and the SCoCaT success critic
-configs/                  inspector_pointed.yaml (the inspector used above); inspector_ppo.yaml (turning itself);
+configs/                  inspector_pointed.yaml, inspector_pointed_scocat.yaml (the inspectors used above);
+                          inspector_pointed_cat.yaml, inspector_ppo.yaml (turning itself);
                           inspector_staged*.yaml, dock_handover_cat.yaml, inspect_cat*.yaml (other attempts);
                           allaround_*.yaml (stage 1); flyaround_*.yaml (earlier attempts)
 scripts/
@@ -148,8 +152,8 @@ scripts/
   eval_inspect_dock.py    inspector, then a docking agent: 200 starts -> results/inspect_dock/
   animate_inspect_dock.py the inspect-then-dock GIFs
   collect_handovers.py    the inspector's handover states, for fine-tuning a docking agent
-results/runs/             the trained agents (weights, config, training log); inspector_pointed_sd0/1 are
-                          the inspectors used above
+results/runs/             the trained agents (weights, config, training log); inspector_pointed_scocat (calm)
+                          and inspector_pointed_sd0/1 are the inspectors used above
 docs/flyaround_changes.md every change tried, and why
 tests/                    physics, environment, fly-around and PPO tests
 ```
@@ -158,7 +162,7 @@ tests/                    physics, environment, fly-around and PPO tests
 
 ```bash
 uv sync
-uv run python -m pytest -q tests                                   # 136 tests
+uv run python -m pytest -q tests                                   # 139 tests
 
 # train (about 2 hours on 8 CPU cores; async_envs runs one environment per process)
 uv run python -m rl_docking.train --config configs/allaround_cat.yaml --seed 0 --cpu
@@ -173,10 +177,11 @@ uv run python scripts/animate_flyaround.py --runs results/runs/allaround_cat_sd0
 
 # inspection: train the inspector (about 1 hour), then inspect and dock
 uv run python -m rl_docking.train --config configs/inspector_pointed.yaml --seed 1 --cpu
-uv run python scripts/eval_inspect_dock.py results/runs/inspector_pointed_sd1 --docker results/runs/allaround_scocat_from_cat_sd0
-uv run python scripts/animate_inspect_dock.py --inspector results/runs/inspector_pointed_sd1 \
-    --docker results/runs/allaround_scocat_from_cat_sd0 --dock-label "PPO + CaT, then SCoCaT" --band 150-180 \
-    --out results/media/inspect_dock_behind_pointed.gif
+uv run python -m rl_docking.train --config configs/inspector_pointed_scocat.yaml --seed 0 --cpu   # calm, from seed 1
+uv run python scripts/eval_inspect_dock.py results/runs/inspector_pointed_scocat --docker results/runs/allaround_scocat_from_cat_sd0
+uv run python scripts/animate_inspect_dock.py --inspector results/runs/inspector_pointed_scocat \
+    --docker results/runs/allaround_scocat_from_cat_sd0 --dock-label "PPO + CaT, then SCoCaT" --band 150-180 --zoom 0.4 \
+    --out results/media/inspect_dock_behind_calm.gif
 ```
 
 ## References

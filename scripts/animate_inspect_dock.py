@@ -30,6 +30,7 @@ from rl_docking.docking6_env import Q_DOCK  # noqa: E402
 from rl_docking.envs import make_env  # noqa: E402
 
 EVERY = 5                                   # one frame per 5 s of flight
+WIDE_NEAR = 0.0                              # with --follow: the wide view's distance once the chaser is near
 SLOW = 1.3                                  # each frame shown 1.3x longer than in the other GIFs
 CONE = (1.0, 1.0, 1.0, 0.28)
 TRAIL_EVERY, TRAIL_N = 10, 10               # trail: a point every 10 s, only the last 10 shown                # the approach cone: faint white lines
@@ -140,6 +141,10 @@ def run(env, inspector, docker, seed, renders=None):
 def draw(u, renders, trail, t):
     renderer, wide = renders
     place_ghost(u)
+    if WIDE_NEAR:                                         # follow the chaser in: zoomed out while it is far
+        r = float(np.linalg.norm(u.sim.pos))
+        wide.distance = max(WIDE_NEAR, 1.5 * r + 4.0)
+        wide.lookat[:] = 0.4 * u.sim.pos
     # left: the whole flight
     renderer.update_scene(u.sim.data, camera=wide)
     recent = trail[-TRAIL_N:]
@@ -193,12 +198,16 @@ def main():
     p.add_argument("--band", default="150-180", help="start angle band off the port axis, deg")
     p.add_argument("--seed", type=int, default=20_000)
     p.add_argument("--dock-label", default="PPO + CaT", help="docking agent's name in the status bar")
+    p.add_argument("--zoom", type=float, default=0.75, help="wide view distance, as a fraction of the path's")
+    p.add_argument("--follow", action="store_true", help="frame the flight near the target; zoom out only while far")
     p.add_argument("--out", required=True)
     a = p.parse_args()
     global DOCK_LABEL, INSPECT_LABEL
     DOCK_LABEL = a.dock_label
     name = a.inspector.name
-    INSPECT_LABEL = ("PPO, camera kept on the target" if "pointed" in name else "PPO + SCoCaT" if "scocat" in name
+    INSPECT_LABEL = ("PPO + SCoCaT, camera kept on the target" if "pointed_scocat" in name
+                     else "PPO + CaT, camera kept on the target" if "pointed_cat" in name
+                     else "PPO, camera kept on the target" if "pointed" in name else "PPO + SCoCaT" if "scocat" in name
                      else "PPO + CaT" if "cat" in name else "PPO")
     inspector, docker = E.load(a.inspector, 24), E.load(a.docker, 20)
     lo, hi = map(float, a.band.split("-"))
@@ -216,8 +225,11 @@ def main():
     env = make()
     renderer = mujoco.Renderer(env.unwrapped.sim.model, H, W)
     renderer.scene.maxgeom = max(renderer.scene.maxgeom, 4000)
-    wide = path_camera(path)
-    wide.distance = 0.75 * wide.distance                  # closer than the fly-around GIFs: a longer path
+    near = path[np.linalg.norm(path, axis=1) < 20.0]      # the part of the flight round the target
+    wide = path_camera(near if a.follow and len(near) > 10 else path)
+    wide.distance = a.zoom * wide.distance
+    global WIDE_NEAR
+    WIDE_NEAR = wide.distance if a.follow else 0.0
     outcome, frames, status, _ = run(env, inspector, docker, seed, (renderer, wide))
     renderer.close()
     side = "in front" if hi <= 45 else "behind the target" if lo >= 135 else "beside the target"
