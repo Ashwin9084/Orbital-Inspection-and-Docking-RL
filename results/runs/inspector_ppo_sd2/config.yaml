@@ -1,0 +1,64 @@
+algo: ppo
+env_id: Docking6DoF-v0
+eval_env_id: Docking6DoF-v0
+tag: inspector_ppo
+env_kwargs:
+  spawn_min_deg: 0.0
+  spawn_cone_deg: 180.0
+  keep_out: true
+  rule_zone: 10.0
+  progress_mode: around
+  guide_obs: true
+  inspect: true
+  inspect_only: true
+  w_inspect: 10.0
+  spawn_dist:
+  - 30.0
+  - 50.0
+  view_dist: 12.0
+  max_dist: 100.0
+  max_steps: 4000
+  w_fuel: 0.002
+  w_torque: 0.002
+  w_time: 0.003
+eval_env_kwargs:
+  spawn_min_deg: 0.0
+  spawn_cone_deg: 180.0
+  keep_out: true
+  rule_zone: 10.0
+  progress_mode: around
+  guide_obs: true
+  inspect: true
+  inspect_only: true
+  w_inspect: 10.0
+  spawn_dist:
+  - 30.0
+  - 50.0
+  view_dist: 12.0
+  max_dist: 100.0
+  max_steps: 4000
+  w_fuel: 0.002
+  w_torque: 0.002
+  w_time: 0.003
+total_steps: 6000000
+eval_every: 131072
+eval_episodes: 20
+save_every: 1000000
+async_envs: true
+gamma: 0.9995
+gae_lambda: 0.995
+num_envs: 8
+num_steps: 1024
+update_epochs: 10
+num_minibatches: 32
+hidden: 64
+n_layers: 2
+lr: 0.0003
+anneal_lr: true
+clip_coef: 0.2
+ent_coef: 0.0
+vf_coef: 0.5
+max_grad_norm: 0.5
+norm_adv: true
+success_critic: false
+seed: 2

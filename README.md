@@ -1,16 +1,54 @@
 # Orbital Inspection and Docking RL 🛰️
 
+![Starting 30-50 m behind the target, the inspector looks at every part of it (points turn green once its camera has seen them), then the docking agent docks](results/media/inspect_dock_behind.gif)
+
+A chaser spacecraft starts 30 to 50 m from a target in orbit, anywhere around it, flies in, **looks at every part of the target's surface with its camera**, and then **docks**, controlling both its position and its attitude (6 degrees of freedom). Two reinforcement learning agents share the work: an **inspector** (PPO) flies until the whole surface has been seen, then a **docking agent** (PPO with constraints as terminations, CaT, then SCoCaT) takes over and docks. The switch between them is the only hand-written rule.
+
+This is an exploratory teaser: one inspector training seed out of three learned the task, and the results below are for that seed.
+
+## Inspect, then dock
+
+| Inspector + docking agent | Inspected | Docked | 0–30° | 30–90° | 90–150° | 150–180° (behind) | Inspection | Docking |
+|---|---|---|---|---|---|---|---|---|
+| inspector + PPO + CaT | 98 % | 78 % | 86 % | 86 % | 80 % | 60 % | 13.6 min | 7.5 min |
+| inspector + PPO + CaT, fine-tuned on handovers | 98 % | 77 % | 100 % | 80 % | 68 % | 60 % | 13.6 min | 9.3 min |
+| **inspector + PPO + CaT, then SCoCaT** | **98 %** | **96.5 %** | 100 % | 94 % | 96 % | 96 % | 13.6 min | 11.9 min |
+
+200 starts none of the agents trained on (50 per band of angle off the port axis), 30–50 m from the target, real docking limits; a dock counts only after every one of the 150 surface points has been seen. The inspector is the same in every row (seed 0); the docking agents are the stage-1 agents below, unchanged, except the fine-tuned one.
+
+- **The inspector sees the whole target 98 % of the time**, in about 14 minutes, and hands over about 11.5 m out, inside the distances the docking agents were trained on.
+- **The SCoCaT docking agent docks after 96.5 % of the inspections.** The CaT agent crashes after about one in five: from the inspector's handover (beside the target, moving at ~13 cm/s and turning at ~0.2 rad/s at once) it lines up but arrives 1.5–2 m to the side of the port and clips the target. From the same places at rest it docks 40 out of 40. Fine-tuning it on 862 saved handover states did not help (77 %); the SCoCaT agent, slower and more careful in the last metres, did.
+- **One agent for both tasks did not work.** Started from the docking agent's weights, a single agent docked early (20 of 24 test flights, after seeing 8 % of the target), and after rewarding the way to the next unseen face instead of the port, it saw at most about a third of the target before parking in front of the port or running out of time. With the task split in two and the inspector trained from scratch, seed 0 learned it in 6M steps.
+
+![Starting beside the target](results/media/inspect_dock_side.gif)
+
+### How inspection is modelled
+
+- **Camera**: on the chaser's docking port, looking along the port axis (so pointing the camera and pointing the port are the same skill), 40° field of view, sees 0.5–15 m.
+- **What counts as seen**: 150 points, a 5 × 5 grid on each face of the target. A point is seen when it is in range, inside the field of view and on a face turned towards the camera at most 70° off straight-on (for a box that is also the whole occlusion test). Seen points stay seen.
+- **Inspector**: starts 30–50 m out (beyond the camera's range), succeeds (+20) when every point has been seen, and crashes (−10) if it touches the target at all. Reward: +10 spread over the 150 points; progress along the shortest path round the target to a viewing spot 12 m out from the face with the most unseen points (the same face stays the goal until it is fully seen); progress in pointing the camera at the target; small costs for thrust, torque and time. It observes the stage-1 observation plus the fraction seen and the direction of that face, and the safe-path arrow points to the viewing spot. Plain PPO from scratch, no curriculum, 6M steps ([configs/inspector_ppo.yaml](configs/inspector_ppo.yaml)).
+- **Handover**: when the last point is seen, the docking agent takes over. The environment's first 20 observation numbers are then exactly the stage-1 observation, so the docking agents run unchanged.
+
+### Caveats (inspection)
+
+- **One inspector seed of three learned the task.** Seed 1 completed 17 % of inspections; seed 2 crashed into the target on all 200 starts, after seeing 41–83 % of it. Seed 0's results are shown; the setup is not yet reliable across seeds.
+- **The inspector uses a lot of fuel**: about 8 m/s of Δv per inspection, 15× the docking. Its fuel cost was too small to matter; a larger one is the next change.
+- **The port's position is known.** The next step is a target whose port is found only by inspecting it.
+- **The GIFs show chosen starts**: the first start in each band (searched from seed 20000) for which inspection and docking both succeed.
+
+## Stage 1: fly round the target and dock
+
 ![PPO + CaT flies round the target and docks, starting in front of it, beside it and behind it](results/media/flyaround.gif)
 
 ![From the same start behind the target: plain PPO cuts in and crashes, PPO + CaT goes round and docks](results/media/ppo_vs_cat_behind.gif)
 
-A chaser spacecraft starts anywhere around a target in orbit, in front of its docking port, beside it or directly behind it, and has to fly round the target without touching it and then dock, controlling both its position and its attitude (6 degrees of freedom). This repository teaches reinforcement learning agents (PPO, and PPO with constraints as terminations) to do that; it is the first stage towards inspecting a target before docking with it.
+Before inspection: the chaser starts anywhere around the target, in front of its docking port, beside it or directly behind it, and has to fly round the target without touching it and dock. These are the docking agents used above.
 
 It builds on [6-DoF-Orbital-Docking](https://github.com/Ashwin9084/6-DoF-Orbital-Docking), where every controller, learned or classical, docked 0 % of the time from behind the target.
 
 In the GIFs, the dotted line is the path flown, the translucent ghost is the docked pose and the red ring and probe are the two docking ports. The camera looks side-on to each manoeuvre.
 
-## Results
+### Results
 
 ![Docking success by start direction and fuel used](results/allaround.png)
 
@@ -24,14 +62,14 @@ Final policies without exploration noise, on 400 starts none of them trained on:
 
 \* in the last 10 m in front of the port, where the approach rules apply. PPO and PPO + CaT, then SCoCaT: one training seed; PPO + CaT: mean of 2 seeds (dots in the chart are single seeds).
 
-### What the results show
+#### What the results show
 
 - **Constraints as terminations make the fly-around work.** PPO + CaT docks 95.5 % of the time from anywhere around the target (94 % and 97 % for its two seeds), 97 % from directly behind it, and uses about 5× less fuel than plain PPO.
 - **Plain PPO learns to go round but rushes.** It reaches the port in about 5 minutes and every failure is a crash at the port: too fast, too far off the axis or still turning. CaT's terminations near the port force a slower, straighter arrival, and that is what docks.
 - **SCoCaT needs a head start here.** From scratch it never got past the easiest stage of the curriculum (0 promotions in 5M steps). Started from a trained CaT agent (seed 0, 94 %) it docks about as often (93 %), with slightly more fuel and glide-slope violations.
 - **Every failure is a crash at the port or into the target.** No agent flew away or waited out the episode.
 
-## How it was made to work
+### How it was made to work
 
 The task changes from the 6-DoF repository were small; getting agents to learn it took many attempts. The full list, with what each attempt showed: **[docs/flyaround_changes.md](docs/flyaround_changes.md)**. The changes that mattered:
 
@@ -41,7 +79,7 @@ The task changes from the 6-DoF repository were small; getting agents to learn i
 4. **A small cost per second.** Without it, waiting behind the target cost nothing, so a failed attempt (−10) was worse than not trying.
 5. **A truly easy start to the curriculum.** Close starts with lenient docking limits on every check: closing speed, offset, attitude and spin. Two runs never docked once because one limit (speed, then spin) was still strict.
 
-## Caveats
+### Caveats
 
 - **Few training seeds**: two for PPO + CaT, one for the others; the full multi-seed comparison will be run once inspection is added.
 - **Still target only.** The agents were not trained on a tumbling target (whose spin is part of the observation), so they cannot be evaluated on one.
@@ -80,16 +118,23 @@ flowchart LR
 ```
 src/rl_docking/
   docking6_env.py         the 6-DoF environment, with progress round the target (progress_mode),
-                          the safe direction (guide_obs), the keep-out body and the rule zone
+                          the safe direction (guide_obs), the keep-out body, the rule zone, and
+                          inspection (inspect, inspect_only, view_dist, start_states)
+  inspection.py           the camera: surface points and what it sees
   docking6_curriculum.py  curricula; make_allaround_curriculum is the one used here (Docking6DoFAllAround-v0)
   mj_docking.py           MuJoCo physics in the orbital frame
   algos/ppo.py            PPO with CaT and the SCoCaT success critic
-configs/                  allaround_*.yaml (this repository); flyaround_*.yaml (earlier attempts)
+configs/                  inspector_ppo.yaml, dock_handover_cat.yaml, inspect_cat_warm*.yaml (single-agent
+                          attempts); allaround_*.yaml (stage 1); flyaround_*.yaml (earlier attempts)
 scripts/
   eval_allaround.py       400 starts per agent -> results/allaround/
   figures_allaround.py    the chart and tables
   animate_flyaround.py    MuJoCo-rendered fly-around GIFs
-results/runs/             the trained agents (weights, config, training log)
+  eval_inspect_dock.py    inspector, then a docking agent: 200 starts -> results/inspect_dock/
+  animate_inspect_dock.py the inspect-then-dock GIFs
+  collect_handovers.py    the inspector's handover states, for fine-tuning a docking agent
+results/runs/             the trained agents (weights, config, training log); inspector_ppo_sd0 is the
+                          inspector used above
 docs/flyaround_changes.md every change tried, and why
 tests/                    physics, environment, fly-around and PPO tests
 ```
@@ -98,7 +143,7 @@ tests/                    physics, environment, fly-around and PPO tests
 
 ```bash
 uv sync
-uv run python -m pytest -q tests                                   # 111 tests
+uv run python -m pytest -q tests                                   # 132 tests
 
 # train (about 2 hours on 8 CPU cores; async_envs runs one environment per process)
 uv run python -m rl_docking.train --config configs/allaround_cat.yaml --seed 0 --cpu
@@ -110,6 +155,13 @@ uv run python scripts/eval_allaround.py results/runs/allaround_*
 uv run python scripts/figures_allaround.py
 uv run python scripts/animate_flyaround.py --runs results/runs/allaround_cat_sd0 --bands 0-30 70-110 150-180 \
     --out results/media/flyaround.gif
+
+# inspection: train the inspector (about 1.5 hours), then inspect and dock
+uv run python -m rl_docking.train --config configs/inspector_ppo.yaml --seed 0 --cpu
+uv run python scripts/eval_inspect_dock.py results/runs/inspector_ppo_sd0 --docker results/runs/allaround_scocat_from_cat_sd0
+uv run python scripts/animate_inspect_dock.py --inspector results/runs/inspector_ppo_sd0 \
+    --docker results/runs/allaround_scocat_from_cat_sd0 --dock-label "PPO + CaT, then SCoCaT" --band 150-180 \
+    --out results/media/inspect_dock_behind.gif
 ```
 
 ## References

@@ -130,7 +130,7 @@ def panel(frames, st, title_l, title_r):
     d.text((10, H + 8), who, fill=col, font=F_TITLE)
     d.text((10, H + 32), f"t = {t // 60:2d} min {t % 60:02d} s    surface seen {100 * cov:5.1f} %", fill=(25, 25, 25), font=F_TEXT)
     if outcome:
-        d.text((W + 10, H + 8), outcome, fill=(0, 140, 70) if outcome == "DOCKED" else (200, 40, 40), font=F_TITLE)
+        d.text((W + 220, H + 30), outcome, fill=(0, 140, 70) if outcome == "DOCKED" else (200, 40, 40), font=F_TITLE)
     return np.asarray(img)
 
 
