@@ -208,3 +208,19 @@ def make_inspection_curriculum(render_mode=None, step: float = 0.1, threshold: f
     else:
         easy = {"inspect_required": 0.0, **(easy or {})}
     return Docking6Curriculum(env, step, threshold, window, demote_below, easy=easy, ramp_docking=ramp_docking)
+
+
+def make_inspector_curriculum(render_mode=None, step: float = 0.1, threshold: float = 0.5, window: int = 30,
+                              demote_below: float = 0.2, easy=None, **env_kwargs):
+    """Entry point for Docking6DoFInspector-v0: the inspector (inspect_only) with CaT ramped in.
+
+    Only CaT's strength is ramped (0 -> the env's cat_p_max), one step whenever half of the last 30
+    episodes completed the inspection, as in the stage-1 curricula: full-strength CaT from the start cut
+    the effective horizon so short that nothing was learned (stage-1 docking curriculum).
+    """
+    kw = {"spawn_min_deg": 0.0, "spawn_cone_deg": 180.0, "keep_out": True, "rule_zone": 10.0,
+          "progress_mode": "around", "guide_obs": True, "inspect": True, "inspect_only": True,
+          "spawn_dist": (30.0, 50.0), "view_dist": 12.0, "max_dist": 100.0, **env_kwargs}
+    env = Docking6dofEnv(render_mode=render_mode, **kw)
+    easy = {"cat_p_max": 0.0, **(easy or {})}
+    return Docking6Curriculum(env, step, threshold, window, demote_below, easy=easy, ramp_docking=False)

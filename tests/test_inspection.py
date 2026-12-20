@@ -245,3 +245,30 @@ def test_start_speed_and_spin():
         env.reset(seed=k)
         sp.append(np.linalg.norm(env.sim.vel)); sn.append(np.linalg.norm(env.sim.omega_c))
     assert 0 < max(sp) <= 0.2 and 0 < max(sn) <= 0.3 + 1e-9
+
+
+def test_inspection_rules_are_enforced_by_cat_only_while_inspecting():
+    env = Docking6dofEnv(inspect=True, inspect_only=True, inspect_spin_max=0.05, inspect_speed_max=0.1,
+                         cat_p_max=0.5, cat_margin=0.8)
+    env.reset(seed=0)
+    env.inspector.reset()
+    s = env.sim
+    s.set_state([0.0, -20.0, 0.0], [0.3, 0.0, 0.0], Q_DOCK, [0.0, 0.0, 0.2], inertial=False)   # fast and spinning
+    _, _, _, _, info = env.step(ZERO)
+    assert info["cat_delta"] == 0.5 and info["costs"]["spin"] == 1.0 and info["costs"]["speed"] == 1.0
+    s.set_state([0.0, -20.0, 0.0], [0.05, 0.0, 0.0], Q_DOCK, [0.0, 0.0, 0.02], inertial=False)  # slow and steady
+    _, _, _, _, info = env.step(ZERO)
+    assert info["cat_delta"] == 0.0
+    env.inspector.seen[:] = True                                                               # done: rules off
+    s.set_state([0.0, -20.0, 0.0], [0.3, 0.0, 0.0], Q_DOCK, [0.0, 0.0, 0.2], inertial=False)
+    _, _, _, _, info = env.step(ZERO)
+    assert "spin" not in info["costs"]
+
+
+def test_inspector_curriculum_ramps_cat():
+    from rl_docking.docking6_curriculum import make_inspector_curriculum
+    env = make_inspector_curriculum(cat_p_max=0.5, inspect_spin_max=0.05)
+    b = env.unwrapped
+    assert b.inspect_only and b.cat_p_max == 0.0 and b.spawn_dist == (30.0, 50.0)
+    env.set_difficulty(1.0)
+    assert b.cat_p_max == 0.5

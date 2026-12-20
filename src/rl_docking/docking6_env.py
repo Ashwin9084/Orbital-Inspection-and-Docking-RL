@@ -118,6 +118,10 @@ class Docking6dofEnv(gym.Env):
                                           #     (both: the state an inspector hands over to a docking agent)
         start_states: str = None,         # .npz of saved chaser states (pos, vel, q, omega; still target) to
         start_states_frac: float = 0.0,   #     start from, with this probability (e.g. an inspector's handovers)
+        inspect_spin_max: float = None,   # [rad/s] inspection rules (None = off): while inspecting, turn no
+        inspect_speed_max: float = None,  # [m/s]   faster than this and fly no faster than this. Enforced
+        inspect_full_at: float = 2.0,     #         by CaT (cat_p_max, cat_margin); full strength at a
+                                          #         violation this size (2 = three times the limit)
         inspect_only: bool = False,       # True: the episode is the inspection alone: it succeeds when the
                                           #     inspection is complete, and touching the target at all
                                           #     (port included) is a crash. A docking agent takes over after.
@@ -147,6 +151,8 @@ class Docking6dofEnv(gym.Env):
         self.start_states = dict(np.load(start_states)) if start_states else None
         self.start_states_frac = start_states_frac
         self.inspect_only = inspect and inspect_only
+        self.inspect_spin_max, self.inspect_speed_max = inspect_spin_max, inspect_speed_max
+        self.inspect_full_at = inspect_full_at
         self.goal_face = None                 # face (index) the chaser is sent to look at; None = go and dock
         
         
@@ -589,6 +595,19 @@ class Docking6dofEnv(gym.Env):
         cat_delta = 0.0
         if worst > 0.0 and self.cat_p_max > 0.0:
             cat_delta = self.cat_min_p + (self.cat_p_max - self.cat_min_p)  * min(1.0, worst / self.cat_full_at)   
+
+        # inspection rules: while inspecting, slow and steady (no tumbling to sweep the camera round)
+        insp_viol = {}
+        if self.inspect and not was_inspected:
+            for name, limit, value in (("spin", self.inspect_spin_max, float(np.linalg.norm(self.sim.omega_c))),
+                                       ("speed", self.inspect_speed_max, float(np.linalg.norm(self.sim.vel)))):
+                if limit is not None:
+                    insp_viol[name] = max(0.0, value - limit) / limit                       # 0 = obeyed
+                    t = self.cat_margin * limit
+                    v = max(0.0, value - t) / t
+                    if v > 0.0 and self.cat_p_max > 0.0:
+                        cat_delta = max(cat_delta, self.cat_p_max * min(1.0, v / self.inspect_full_at))
+        costs.update({k: float(v > 0) for k, v in insp_viol.items()})
        
        
         info = {
