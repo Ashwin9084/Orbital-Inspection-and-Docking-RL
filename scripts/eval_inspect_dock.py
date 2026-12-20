@@ -45,9 +45,13 @@ def episode(env, inspector, docker, seed, inspect_limit=4000):
     n = t_inspect = 0
     fuel_inspect = 0.0
     phase = "inspect"
+    handover, handover_speed, handover_att = np.nan, np.nan, np.nan
     while True:
         if phase == "inspect" and u._inspected():
             phase, t_inspect, fuel_inspect = "dock", n, u.fuel        # the switch
+            handover = float(np.linalg.norm(u.sim.pos))               # chaser centre to target centre [m]
+            handover_speed = float(np.linalg.norm(u.sim.vel))         # [m/s]
+            handover_att = float(np.degrees(u._err()))                # [deg] off the docking attitude
         if phase == "inspect" and n >= inspect_limit:
             break                                                     # inspection ran out of time
         a = inspector.act(obs, deterministic=True) if phase == "inspect" else docker.act(obs[:20], deterministic=True)
@@ -59,8 +63,7 @@ def episode(env, inspector, docker, seed, inspect_limit=4000):
                else "out_of_bounds" if info["out_of_bounds"] else "timeout")
     if phase == "inspect" and outcome in ("docked", "timeout"):
         outcome = "inspection_timeout"
-    handover = float(np.linalg.norm(u.sim.pos)) if phase == "dock" else np.nan
-    return {"outcome": outcome, "phase": phase, "coverage": info["coverage"], "handover_m": handover,
+    return {"outcome": outcome, "phase": phase, "coverage": info["coverage"], "handover_m": handover, "handover_speed": handover_speed, "handover_att_deg": handover_att,
             "inspect_min": (t_inspect if phase == "dock" else n) / 60, "dock_min": (n - t_inspect) / 60 if phase == "dock" else 0.0,
             "fuel_inspect_cm_s": 100 * (fuel_inspect if phase == "dock" else u.fuel),
             "fuel_dock_cm_s": 100 * (u.fuel - fuel_inspect) if phase == "dock" else 0.0}
@@ -86,7 +89,7 @@ def main():
         "inspected": g.phase.apply(lambda s: (s == "dock").mean()),
         "docked": g.outcome.apply(lambda s: (s == "docked").mean()),
         "coverage": g.coverage.mean(),
-        "handover_m": g.handover_m.mean(), "inspect_min": g.inspect_min.mean(), "dock_min": g.dock_min.mean(),
+        "handover_m": g.handover_m.mean(), "handover_cm_s": 100 * g.handover_speed.mean(), "handover_deg": g.handover_att_deg.mean(), "inspect_min": g.inspect_min.mean(), "dock_min": g.dock_min.mean(),
         "fuel_cm_s": (g.fuel_inspect_cm_s.mean() + g.fuel_dock_cm_s.mean()),
     }).round(2).to_string())
     print(df.outcome.value_counts().to_string())

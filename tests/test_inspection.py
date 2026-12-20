@@ -233,3 +233,15 @@ def test_inspect_only_ends_when_the_inspection_is_complete():
     place(env, [-0.005, 0, 0], [0.01, 0, 0])             # a perfect dock is a crash here
     _, _, term, _, info = env.step(ZERO)
     assert term and info["crash"] and not info["success"]
+
+
+def test_start_speed_and_spin():
+    env = Docking6dofEnv()
+    env.reset(seed=0)
+    assert np.allclose(env.sim.vel, 0) and np.allclose(env.sim.omega_c, 0)
+    env = Docking6dofEnv(start_speed=0.2, start_spin=0.3)
+    sp, sn = [], []
+    for k in range(20):
+        env.reset(seed=k)
+        sp.append(np.linalg.norm(env.sim.vel)); sn.append(np.linalg.norm(env.sim.omega_c))
+    assert 0 < max(sp) <= 0.2 and 0 < max(sn) <= 0.3 + 1e-9

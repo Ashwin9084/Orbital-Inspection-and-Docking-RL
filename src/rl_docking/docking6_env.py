@@ -113,6 +113,11 @@ class Docking6dofEnv(gym.Env):
         inspect_range: float = 15.0,      # [m] the camera sees nothing further away than this
         view_dist: float = 6.0,           # [m] while inspecting, progress and the arrow lead to a spot this far
                                           #     out from the centre of the face to look at next
+        start_speed: float = 0.0,         # [m/s] start moving in a random direction, up to this fast (0 = at rest)
+        start_spin: float = 0.0,          # [rad/s] start turning about a random axis, up to this fast
+                                          #     (both: the state an inspector hands over to a docking agent)
+        start_states: str = None,         # .npz of saved chaser states (pos, vel, q, omega; still target) to
+        start_states_frac: float = 0.0,   #     start from, with this probability (e.g. an inspector's handovers)
         inspect_only: bool = False,       # True: the episode is the inspection alone: it succeeds when the
                                           #     inspection is complete, and touching the target at all
                                           #     (port included) is a crash. A docking agent takes over after.
@@ -138,6 +143,9 @@ class Docking6dofEnv(gym.Env):
         self.w_inspect = w_inspect
         self.inspector = Inspector(half=self.sim.target_half, r_max=inspect_range) if inspect else None
         self.view_dist = view_dist
+        self.start_speed, self.start_spin = start_speed, start_spin
+        self.start_states = dict(np.load(start_states)) if start_states else None
+        self.start_states_frac = start_states_frac
         self.inspect_only = inspect and inspect_only
         self.goal_face = None                 # face (index) the chaser is sent to look at; None = go and dock
         
@@ -438,7 +446,15 @@ class Docking6dofEnv(gym.Env):
         wt_lvlh = Rt @ w_t
         vel = np.cross(wt_lvlh, pos)
         w_c = Rc.T @ wt_lvlh
+        if self.start_speed > 0:
+            vel = vel + self._random_axis() * rng.uniform(0.0, self.start_speed)
+        if self.start_spin > 0:
+            w_c = w_c + self._random_axis() * rng.uniform(0.0, self.start_spin)
         s.set_state(pos, vel, q_c, w_c, q_t=q_t, omega_t=w_t, inertial=False)
+        if self.start_states is not None and not self.moving and rng.random() < self.start_states_frac:
+            k = rng.integers(len(self.start_states["pos"]))
+            st = self.start_states
+            s.set_state(st["pos"][k], st["vel"][k], st["q"][k], st["omega"][k], inertial=False)
 
         self.steps = 0
         self.fuel = 0.0
