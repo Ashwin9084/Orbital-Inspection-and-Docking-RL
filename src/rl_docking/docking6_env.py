@@ -120,11 +120,9 @@ class Docking6dofEnv(gym.Env):
         start_states_frac: float = 0.0,   #     start from, with this probability (e.g. an inspector's handovers)
         view_spin_max: float = None,      # [rad/s] motion blur: the camera sees nothing while the chaser turns
                                           #     faster than this (None = off)
-        w_spin: float = 0.0,              # while inspecting: cost per rad/s of the chaser's spin, every step
-        inspect_spin_max: float = None,   # [rad/s] inspection rules (None = off): while inspecting, turn no
-        inspect_speed_max: float = None,  # [m/s]   faster than this and fly no faster than this. Enforced
-        inspect_full_at: float = 2.0,     #         by CaT (cat_p_max, cat_margin); full strength at a
-                                          #         violation this size (2 = three times the limit)
+        w_point: float = 0.0,             # while inspecting: cost per radian the camera points away from the
+                                          #     target, every step (0 = off: a telescoping pointing reward
+                                          #     instead, which a steady spin does not pay for)
         inspect_only: bool = False,       # True: the episode is the inspection alone: it succeeds when the
                                           #     inspection is complete, and touching the target at all
                                           #     (port included) is a crash. A docking agent takes over after.
@@ -154,10 +152,8 @@ class Docking6dofEnv(gym.Env):
         self.start_states = dict(np.load(start_states)) if start_states else None
         self.start_states_frac = start_states_frac
         self.inspect_only = inspect and inspect_only
-        self.inspect_spin_max, self.inspect_speed_max = inspect_spin_max, inspect_speed_max
-        self.w_spin = w_spin
+        self.w_point = w_point
         self.view_spin_max = view_spin_max
-        self.inspect_full_at = inspect_full_at
         self.goal_face = None                 # face (index) the chaser is sent to look at; None = go and dock
         
         
@@ -557,6 +553,12 @@ class Docking6dofEnv(gym.Env):
         progress = self.w_progress * (self.prev_dist - d_prog) / self.pos_scale
         # ② attitude progress (your pointing term): telescopes too
         att_progress = self.w_att * (self.prev_err - err_shaped)
+        point_pen = 0.0
+        if self.w_point > 0 and self.inspect and not was_inspected:
+            # inspecting: pointing is a cost every step, not progress (a full turn of progress adds up to 0,
+            # so a lighthouse spin was free)
+            att_progress = 0.0
+            point_pen = -self.w_point * self._cam_err()
         self.prev_dist, self.prev_err = d_prog, err_shaped
         inspect_bonus = self.w_inspect * new_points / self.inspector.n_points if self.inspect else 0.0        
 
@@ -575,9 +577,7 @@ class Docking6dofEnv(gym.Env):
             
         ## time penalty
         time_pen = -self.w_time
-        # while inspecting: cost per rad/s of the chaser's spin, every step (0 = off; stage 1 unchanged)
-        spin_pen = -self.w_spin * float(np.linalg.norm(self.sim.omega_c)) if (self.inspect and not was_inspected) else 0.0
-        reward = float(progress + att_progress + fuel_pen + torque_pen + time_pen + inspect_bonus + spin_pen + terminal)
+        reward = float(progress + att_progress + fuel_pen + torque_pen + time_pen + inspect_bonus + point_pen + terminal)
         terminated = success or crash or out_of_bounds or early_dock   # an early dock ends it, no bonus
         truncated = (self.steps >= self.max_steps) and not terminated
 
@@ -607,18 +607,6 @@ class Docking6dofEnv(gym.Env):
         if worst > 0.0 and self.cat_p_max > 0.0:
             cat_delta = self.cat_min_p + (self.cat_p_max - self.cat_min_p)  * min(1.0, worst / self.cat_full_at)   
 
-        # inspection rules: while inspecting, slow and steady (no tumbling to sweep the camera round)
-        insp_viol = {}
-        if self.inspect and not was_inspected:
-            for name, limit, value in (("spin", self.inspect_spin_max, float(np.linalg.norm(self.sim.omega_c))),
-                                       ("speed", self.inspect_speed_max, float(np.linalg.norm(self.sim.vel)))):
-                if limit is not None:
-                    insp_viol[name] = max(0.0, value - limit) / limit                       # 0 = obeyed
-                    t = self.cat_margin * limit
-                    v = max(0.0, value - t) / t
-                    if v > 0.0 and self.cat_p_max > 0.0:
-                        cat_delta = max(cat_delta, self.cat_p_max * min(1.0, v / self.inspect_full_at))
-        costs.update({k: float(v > 0) for k, v in insp_viol.items()})
        
        
         info = {
@@ -627,7 +615,7 @@ class Docking6dofEnv(gym.Env):
             "err_deg": float(np.degrees(err)), "spin": spin, "fuel": self.fuel,
             "reward_terms": {"progress": progress, "att_progress": att_progress, "fuel": fuel_pen,
                              "torque": torque_pen, "terminal": terminal,
-                             "inspect": inspect_bonus, "spin": spin_pen},
+                             "inspect": inspect_bonus, "point": point_pen},
                         "speed": speed,
             "costs": costs, 
             "violations": {"cone": cone_viol, "glide": glide_viol}, 

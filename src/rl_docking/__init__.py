@@ -31,5 +31,5 @@ if "Docking6DoFInspect-v0" not in gym.registry:
     gym.register(id="Docking6DoFInspect-v0", entry_point="rl_docking.docking6_curriculum:make_inspection_curriculum")
 
 if "Docking6DoFInspector-v0" not in gym.registry:
-    # the inspector alone, with CaT (spin and speed rules while inspecting) ramped in
+    # the inspector alone, from scratch: required coverage ramped from 15 % (look at the target) to 100 %
     gym.register(id="Docking6DoFInspector-v0", entry_point="rl_docking.docking6_curriculum:make_inspector_curriculum")
