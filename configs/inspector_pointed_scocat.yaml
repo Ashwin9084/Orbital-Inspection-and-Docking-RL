@@ -3,16 +3,18 @@
 #   - a speed limit while inspecting, within 15 m of the target: 10 cm/s, enforced by CaT (as the approach
 #     rules in stage 1);
 #   - a calm handover: the inspection counts as done only once every point has been seen AND the chaser is
-#     slower than 5 cm/s (seed 1 handed over at about 18 cm/s; most docking crashes after handover came from that).
-# Both are ramped by the curriculum (speed limit 35 -> 10 cm/s, handover 25 -> 5 cm/s), with full coverage
+#     slower than 5 cm/s (seed 1 handed over at about 18 cm/s; most docking crashes after handover came from that);
+#   - a steady look: a surface point counts as seen only once it has been in view for 10 s in a row, the
+#     chaser turning slower than the blur limit the whole time.
+# All three are ramped by the curriculum (speed limit 35 -> 10 cm/s, handover 25 -> 5 cm/s, look 0 -> 10 s), with full coverage
 # required from the start (the agent already inspects fully).
 # This one: PPO + SCoCaT (CaT plus a success critic, which starts fresh).
 algo: ppo
 env_id: Docking6DoFInspector-v0
 eval_env_id: Docking6DoF-v0
 tag: inspector_pointed_scocat
-env_kwargs: {auto_point: true, inspect_speed_max: 0.10, handover_speed: 0.05, cat_p_max: 0.5, cat_margin: 0.8, cat_full_at: 19.0, easy: {inspect_required: 1.0, inspect_speed_max: 0.35, handover_speed: 0.25}, view_spin_max: 0.05, spawn_min_deg: 0.0, spawn_cone_deg: 180.0, keep_out: true, rule_zone: 10.0, progress_mode: around, guide_obs: true, inspect: true, inspect_only: true, w_inspect: 10.0, spawn_dist: [30.0, 50.0], view_dist: 12.0, max_dist: 100.0, max_steps: 4000, w_fuel: 0.002, w_torque: 0.002, w_time: 0.003}
-eval_env_kwargs: {auto_point: true, inspect_speed_max: 0.10, handover_speed: 0.05, view_spin_max: 0.05, spawn_min_deg: 0.0, spawn_cone_deg: 180.0, keep_out: true, rule_zone: 10.0, progress_mode: around, guide_obs: true, inspect: true, inspect_only: true, w_inspect: 10.0, spawn_dist: [30.0, 50.0], view_dist: 12.0, max_dist: 100.0, max_steps: 4000, w_fuel: 0.002, w_torque: 0.002, w_time: 0.003}
+env_kwargs: {auto_point: true, inspect_speed_max: 0.10, handover_speed: 0.05, inspect_dwell: 10.0, cat_p_max: 0.5, cat_margin: 0.8, cat_full_at: 19.0, easy: {inspect_required: 1.0, inspect_speed_max: 0.35, handover_speed: 0.25, inspect_dwell: 0.0}, view_spin_max: 0.05, spawn_min_deg: 0.0, spawn_cone_deg: 180.0, keep_out: true, rule_zone: 10.0, progress_mode: around, guide_obs: true, inspect: true, inspect_only: true, w_inspect: 10.0, spawn_dist: [30.0, 50.0], view_dist: 12.0, max_dist: 100.0, max_steps: 4000, w_fuel: 0.002, w_torque: 0.002, w_time: 0.003}
+eval_env_kwargs: {auto_point: true, inspect_speed_max: 0.10, handover_speed: 0.05, inspect_dwell: 10.0, view_spin_max: 0.05, spawn_min_deg: 0.0, spawn_cone_deg: 180.0, keep_out: true, rule_zone: 10.0, progress_mode: around, guide_obs: true, inspect: true, inspect_only: true, w_inspect: 10.0, spawn_dist: [30.0, 50.0], view_dist: 12.0, max_dist: 100.0, max_steps: 4000, w_fuel: 0.002, w_torque: 0.002, w_time: 0.003}
 total_steps: 3000000
 init_from: results/runs/inspector_pointed_sd1/agent.pt
 eval_every: 131072

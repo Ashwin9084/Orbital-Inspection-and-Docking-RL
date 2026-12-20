@@ -62,9 +62,11 @@ class Inspector:
         self.cos_half_fov = np.cos(np.radians(fov_deg) / 2)
         self.cos_max_inc = np.cos(np.radians(max_incidence_deg))
         self.seen = np.zeros(self.n_points, bool)
+        self.watched = np.zeros(self.n_points, int)    # steps each point has been in view without a break
 
     def reset(self):
         self.seen[:] = False
+        self.watched[:] = 0
 
     def visible(self, cam_pos, cam_axis, R_t=np.eye(3)):
         """Boolean mask of the points the camera sees right now.
@@ -83,12 +85,19 @@ class Inspector:
         facing = -(unit * nrm).sum(axis=1) >= self.cos_max_inc   # normal . (camera - point) / dist
         return in_range & in_view & facing
 
-    def update(self, cam_pos, cam_axis, R_t=np.eye(3)) -> int:
-        """Mark what the camera sees now as seen; return how many points were seen for the first time."""
+    def update(self, cam_pos, cam_axis, R_t=np.eye(3), dwell: int = 1) -> int:
+        """Mark what the camera sees now as seen; return how many points were seen for the first time.
+        With dwell > 1, a point counts as seen only once it has been in view for `dwell` steps in a row."""
         now = self.visible(cam_pos, cam_axis, R_t)
+        self.watched = np.where(now, self.watched + 1, 0)
+        now = now & (self.watched >= dwell)
         new = now & ~self.seen
         self.seen |= now
         return int(new.sum())
+
+    def interrupt(self):
+        """The view was broken (e.g. motion blur): every point's run of steps in view starts again."""
+        self.watched[:] = 0
 
     @property
     def coverage(self) -> float:

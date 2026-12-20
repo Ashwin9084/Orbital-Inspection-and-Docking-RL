@@ -123,6 +123,8 @@ class Docking6dofEnv(gym.Env):
         inspect_speed_max: float = None,  # [m/s] while inspecting, within inspect_speed_zone of the target:
                                           #     a speed limit, enforced by CaT (cat_p_max > 0); None = off
         inspect_speed_zone: float = 15.0, # [m] from the target's centre
+        inspect_dwell: float = 0.0,       # [s] a point counts as seen only once it has been in view this long
+                                          #     without a break (steady: motion blur breaks it); 0 = at once
         handover_speed: float = None,     # [m/s] the inspection counts as done only once every point has
                                           #     been seen AND the chaser is slower than this (calm handover)
         auto_point: bool = False,         # while inspecting: a pointing controller, not the agent, turns the
@@ -164,6 +166,7 @@ class Docking6dofEnv(gym.Env):
         self.auto_point, self.point_rate, self.point_gain = auto_point, point_rate, point_gain
         self.inspect_speed_max, self.inspect_speed_zone = inspect_speed_max, inspect_speed_zone
         self.handover_speed = handover_speed
+        self.inspect_dwell = inspect_dwell
         self.prev_spin = 0.0
         self.view_spin_max = view_spin_max
         self.goal_face = None                 # face (index) the chaser is sent to look at; None = go and dock
@@ -533,7 +536,10 @@ class Docking6dofEnv(gym.Env):
         was_inspected = self._inspected()
         new_points = 0
         if self.inspect and not self._blurred():
-            new_points = self.inspector.update(*self._camera(), att.quat_to_matrix(self.sim.q_t))
+            dwell = max(1, int(np.ceil(self.inspect_dwell / self.dt - 1e-9)))
+            new_points = self.inspector.update(*self._camera(), att.quat_to_matrix(self.sim.q_t), dwell=dwell)
+        elif self.inspect:
+            self.inspector.interrupt()      # turning too fast: the steady look is broken
         inspected = self._inspected()
         prev_goal = self.goal_face
         if self.inspect:

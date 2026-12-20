@@ -320,3 +320,14 @@ def test_inspection_speed_limit_is_a_cat_termination_near_the_target():
         env.sim.set_state(env.sim.pos, np.array([0.0, speed, 0.0]), env.sim.q_c, np.zeros(3), inertial=False)
         _, _, _, _, info = env.step(np.zeros(6, np.float32))
         assert (info["cat_delta"] > 0) == expect, (pos, speed)
+
+
+def test_dwell_a_point_counts_only_after_a_steady_look():
+    from rl_docking.inspection import Inspector
+    ins = Inspector()
+    cam, axis = np.array([-12.0, 0, 0]), np.array([1.0, 0, 0])      # looking straight at the -x face
+    assert ins.update(cam, axis, dwell=3) == 0
+    assert ins.update(cam, axis, dwell=3) == 0
+    ins.interrupt()                                                  # the look is broken: start again
+    assert ins.update(cam, axis, dwell=3) == 0 and ins.update(cam, axis, dwell=3) == 0
+    assert ins.update(cam, axis, dwell=3) == 25                      # 3 steps in a row: the whole face
