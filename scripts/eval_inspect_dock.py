@@ -74,8 +74,9 @@ def main():
     p.add_argument("inspector", type=Path)
     p.add_argument("--weights", default="agent.pt")
     p.add_argument("--starts", type=int, default=50)
+    p.add_argument("--docker", type=Path, default=DOCKER, help="docking agent run (20 observation numbers)")
     a = p.parse_args()
-    inspector, docker = load(a.inspector, 24, a.weights), load(DOCKER, 20)
+    inspector, docker = load(a.inspector, 24, a.weights), load(a.docker, 20)
     rows = []
     for lo, hi in BANDS:
         env = make_env("Docking6DoF-v0", spawn_min_deg=lo, spawn_cone_deg=hi, **KW)
@@ -83,7 +84,7 @@ def main():
             rows.append({"band": f"{lo}-{hi}", "start": k, **episode(env, inspector, docker, SEED0 + k)})
     df = pd.DataFrame(rows)
     OUT.mkdir(parents=True, exist_ok=True)
-    df.to_csv(OUT / f"{a.inspector.name}_{a.weights[:-3]}.csv", index=False)
+    df.to_csv(OUT / f"{a.inspector.name}_{a.weights[:-3]}__{a.docker.name}.csv", index=False)
     g = df.groupby("band", sort=False)
     print(pd.DataFrame({
         "inspected": g.phase.apply(lambda s: (s == "dock").mean()),
