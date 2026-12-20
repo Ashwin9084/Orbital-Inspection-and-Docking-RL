@@ -262,16 +262,21 @@ def test_motion_blur_sees_nothing():
     assert np.isclose(info["coverage"], 1 / 6)
 
 
-def test_pointing_is_a_cost_every_step_while_inspecting():
-    env = Docking6dofEnv(inspect=True, inspect_only=True, w_point=0.02)
+def test_steady_reward_pays_for_slowing_the_spin():
+    env = Docking6dofEnv(inspect=True, inspect_only=True, w_steady=10.0)
     env.reset(seed=0)
     env.inspector.reset()
-    place(env, [-8.0, 0, 6.0])                           # docking attitude: camera ~34 deg off the target
-    _, _, _, _, info = env.step(ZERO)
-    assert info["reward_terms"]["att_progress"] == 0.0
-    assert np.isclose(info["reward_terms"]["point"], -0.02 * env._cam_err(), rtol=0.05)
-    _, _, _, _, info2 = env.step(ZERO)                   # holding still does not stop the cost
-    assert info2["reward_terms"]["point"] < 0
+    place(env, [-20.0, 0, 0])
+    env.sim.set_state(env.sim.pos, np.zeros(3), env.sim.q_c, [0.0, 0.0, 0.3], inertial=False)
+    env.prev_spin = 0.3
+    total = 0.0
+    for _ in range(60):                                  # brake with the wheels
+        w = env.sim.omega_c
+        brake = -np.sign(w) * (np.abs(w) > 0.01)
+        _, _, _, _, info = env.step(np.r_[0.0, 0.0, 0.0, brake].astype(np.float32))
+        total += info["reward_terms"]["steady"]
+    assert total > 0 and total <= 10.0 * 0.3 + 1e-6      # telescopes: at most the spin there was
+
 
 
 def test_inspector_curriculum_ramps_the_required_coverage_from_15_percent():

@@ -120,9 +120,8 @@ class Docking6dofEnv(gym.Env):
         start_states_frac: float = 0.0,   #     start from, with this probability (e.g. an inspector's handovers)
         view_spin_max: float = None,      # [rad/s] motion blur: the camera sees nothing while the chaser turns
                                           #     faster than this (None = off)
-        w_point: float = 0.0,             # while inspecting: cost per radian the camera points away from the
-                                          #     target, every step (0 = off: a telescoping pointing reward
-                                          #     instead, which a steady spin does not pay for)
+        w_steady: float = 0.0,            # while inspecting: reward per rad/s of spin removed (telescopes, so
+                                          #     it pays at most the spin there was; 0 = off)
         inspect_only: bool = False,       # True: the episode is the inspection alone: it succeeds when the
                                           #     inspection is complete, and touching the target at all
                                           #     (port included) is a crash. A docking agent takes over after.
@@ -152,7 +151,8 @@ class Docking6dofEnv(gym.Env):
         self.start_states = dict(np.load(start_states)) if start_states else None
         self.start_states_frac = start_states_frac
         self.inspect_only = inspect and inspect_only
-        self.w_point = w_point
+        self.w_steady = w_steady
+        self.prev_spin = 0.0
         self.view_spin_max = view_spin_max
         self.goal_face = None                 # face (index) the chaser is sent to look at; None = go and dock
         
@@ -479,6 +479,7 @@ class Docking6dofEnv(gym.Env):
             self.goal_face = None
             self._update_goal_face()
         self.prev_err = self._err()     
+        self.prev_spin = float(np.linalg.norm(s.omega_c))
         
         self.prev_dist = self._progress_dist(r_g)                        # for the progress terms
 
@@ -553,12 +554,9 @@ class Docking6dofEnv(gym.Env):
         progress = self.w_progress * (self.prev_dist - d_prog) / self.pos_scale
         # ② attitude progress (your pointing term): telescopes too
         att_progress = self.w_att * (self.prev_err - err_shaped)
-        point_pen = 0.0
-        if self.w_point > 0 and self.inspect and not was_inspected:
-            # inspecting: pointing is a cost every step, not progress (a full turn of progress adds up to 0,
-            # so a lighthouse spin was free)
-            att_progress = 0.0
-            point_pen = -self.w_point * self._cam_err()
+        spin_now = float(np.linalg.norm(self.sim.omega_c))
+        steady = self.w_steady * (self.prev_spin - spin_now) if (self.inspect and not was_inspected) else 0.0
+        self.prev_spin = spin_now
         self.prev_dist, self.prev_err = d_prog, err_shaped
         inspect_bonus = self.w_inspect * new_points / self.inspector.n_points if self.inspect else 0.0        
 
@@ -577,7 +575,7 @@ class Docking6dofEnv(gym.Env):
             
         ## time penalty
         time_pen = -self.w_time
-        reward = float(progress + att_progress + fuel_pen + torque_pen + time_pen + inspect_bonus + point_pen + terminal)
+        reward = float(progress + att_progress + fuel_pen + torque_pen + time_pen + inspect_bonus + steady + terminal)
         terminated = success or crash or out_of_bounds or early_dock   # an early dock ends it, no bonus
         truncated = (self.steps >= self.max_steps) and not terminated
 
@@ -615,7 +613,7 @@ class Docking6dofEnv(gym.Env):
             "err_deg": float(np.degrees(err)), "spin": spin, "fuel": self.fuel,
             "reward_terms": {"progress": progress, "att_progress": att_progress, "fuel": fuel_pen,
                              "torque": torque_pen, "terminal": terminal,
-                             "inspect": inspect_bonus, "point": point_pen},
+                             "inspect": inspect_bonus, "steady": steady},
                         "speed": speed,
             "costs": costs, 
             "violations": {"cone": cone_viol, "glide": glide_viol}, 

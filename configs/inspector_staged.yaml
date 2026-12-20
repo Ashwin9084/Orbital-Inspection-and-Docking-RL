@@ -2,7 +2,9 @@
 #   stage A: fly in from 30-50 m and look steadily at the target (15 % of the surface seen = success);
 #   stage B: the required coverage rises in 5 % steps to 100 %, one step whenever half the last 30 succeed;
 #   then the docking agent takes over (unchanged).
-# Motion blur: the camera sees nothing while the chaser turns faster than 0.05 rad/s, so a spin sees nothing.
+# Motion blur: the camera sees nothing while the chaser turns faster than the blur limit, ramped with the
+# stages from 1 rad/s (stage A) to 0.05 rad/s (100 %): from scratch with 0.05 from the start, both seeds flew
+# in and pointed at the target but never held still for a single step, so never saw a point.
 # Why: the PPO inspector (inspector_ppo.yaml) learned to spin like a lighthouse, sweeping its camera round
 # and catching points as it passed. Fine-tuning it with costs, CaT spin rules or blur did not unlearn it.
 # Costs stay small (0.002): with a pointing cost of 0.02 per radian per step and fuel/torque 0.01, staying
@@ -11,7 +13,7 @@ algo: ppo
 env_id: Docking6DoFInspector-v0
 eval_env_id: Docking6DoF-v0
 tag: inspector_staged
-env_kwargs: {view_spin_max: 0.05, spawn_min_deg: 0.0, spawn_cone_deg: 180.0, keep_out: true, rule_zone: 10.0, progress_mode: around, guide_obs: true, inspect: true, inspect_only: true, w_inspect: 10.0, spawn_dist: [30.0, 50.0], view_dist: 12.0, max_dist: 100.0, max_steps: 4000, w_fuel: 0.002, w_torque: 0.002, w_time: 0.003}
+env_kwargs: {view_spin_max: 0.05, easy: {view_spin_max: 1.0}, spawn_min_deg: 0.0, spawn_cone_deg: 180.0, keep_out: true, rule_zone: 10.0, progress_mode: around, guide_obs: true, inspect: true, inspect_only: true, w_inspect: 10.0, spawn_dist: [30.0, 50.0], view_dist: 12.0, max_dist: 100.0, max_steps: 4000, w_fuel: 0.002, w_torque: 0.002, w_time: 0.003}
 eval_env_kwargs: {view_spin_max: 0.05, spawn_min_deg: 0.0, spawn_cone_deg: 180.0, keep_out: true, rule_zone: 10.0, progress_mode: around, guide_obs: true, inspect: true, inspect_only: true, w_inspect: 10.0, spawn_dist: [30.0, 50.0], view_dist: 12.0, max_dist: 100.0, max_steps: 4000, w_fuel: 0.002, w_torque: 0.002, w_time: 0.003}
 total_steps: 6000000
 eval_every: 131072
