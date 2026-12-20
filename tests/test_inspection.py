@@ -295,3 +295,28 @@ def test_auto_point_keeps_the_camera_on_the_target_and_still():
         env.step(np.r_[0.0, 0.0, 0.0, 1.0, 1.0, 1.0].astype(np.float32))
     assert np.degrees(env._cam_err()) < 2.0
     assert np.linalg.norm(env.sim.omega_c) < 0.05        # under the blur limit
+
+
+def test_calm_handover_waits_for_the_chaser_to_slow_down():
+    env = Docking6dofEnv(inspect=True, inspect_only=True, handover_speed=0.05)
+    env.reset(seed=0)
+    env.inspector.seen[:] = True                       # everything seen ...
+    place(env, [-12.0, 0, 0])
+    env.sim.set_state(env.sim.pos, np.array([0.0, 0.2, 0.0]), env.sim.q_c, np.zeros(3), inertial=False)
+    assert env._all_seen() and not env._inspected()    # ... but moving at 20 cm/s: not done yet
+    _, _, te, _, info = env.step(np.zeros(6, np.float32))
+    assert not info["success"] and not te
+    env.sim.set_state(env.sim.pos, np.array([0.0, 0.01, 0.0]), env.sim.q_c, np.zeros(3), inertial=False)
+    _, _, te, _, info = env.step(np.zeros(6, np.float32))
+    assert info["success"] and te                      # slow: done
+
+
+def test_inspection_speed_limit_is_a_cat_termination_near_the_target():
+    env = Docking6dofEnv(inspect=True, inspect_only=True, inspect_speed_max=0.1, cat_p_max=0.5, cat_margin=0.8)
+    env.reset(seed=0)
+    env.inspector.reset()
+    for pos, speed, expect in (([-10.0, 0, 0], 0.3, True), ([-10.0, 0, 0], 0.05, False), ([-30.0, 0, 0], 0.3, False)):
+        place(env, pos)
+        env.sim.set_state(env.sim.pos, np.array([0.0, speed, 0.0]), env.sim.q_c, np.zeros(3), inertial=False)
+        _, _, _, _, info = env.step(np.zeros(6, np.float32))
+        assert (info["cat_delta"] > 0) == expect, (pos, speed)

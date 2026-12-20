@@ -36,7 +36,7 @@ def env_kw(inspector: Path) -> dict:
     """KW plus the inspector's own camera settings (motion blur), so it is judged by the rules it trained on."""
     cfg = yaml.safe_load(open(inspector / "config.yaml"))
     own = cfg.get("eval_env_kwargs", {})
-    return {**KW, **{k: own[k] for k in ("view_spin_max", "auto_point") if k in own}}
+    return {**KW, **{k: own[k] for k in ("view_spin_max", "auto_point", "handover_speed") if k in own}}
 
 
 def load(run: Path, obs_dim: int, weights: str = "agent.pt") -> PPOAgent:

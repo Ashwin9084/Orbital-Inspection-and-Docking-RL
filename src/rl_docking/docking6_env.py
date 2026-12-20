@@ -120,6 +120,11 @@ class Docking6dofEnv(gym.Env):
         start_states_frac: float = 0.0,   #     start from, with this probability (e.g. an inspector's handovers)
         view_spin_max: float = None,      # [rad/s] motion blur: the camera sees nothing while the chaser turns
                                           #     faster than this (None = off)
+        inspect_speed_max: float = None,  # [m/s] while inspecting, within inspect_speed_zone of the target:
+                                          #     a speed limit, enforced by CaT (cat_p_max > 0); None = off
+        inspect_speed_zone: float = 15.0, # [m] from the target's centre
+        handover_speed: float = None,     # [m/s] the inspection counts as done only once every point has
+                                          #     been seen AND the chaser is slower than this (calm handover)
         auto_point: bool = False,         # while inspecting: a pointing controller, not the agent, turns the
                                           #     chaser (camera on the target, slowly); the agent only translates
         point_rate: float = 0.04,         # [rad/s] the pointing controller's top turn rate
@@ -157,6 +162,8 @@ class Docking6dofEnv(gym.Env):
         self.inspect_only = inspect and inspect_only
         self.w_steady = w_steady
         self.auto_point, self.point_rate, self.point_gain = auto_point, point_rate, point_gain
+        self.inspect_speed_max, self.inspect_speed_zone = inspect_speed_max, inspect_speed_zone
+        self.handover_speed = handover_speed
         self.prev_spin = 0.0
         self.view_spin_max = view_spin_max
         self.goal_face = None                 # face (index) the chaser is sent to look at; None = go and dock
@@ -327,6 +334,8 @@ class Docking6dofEnv(gym.Env):
         not flip between equally unseen faces as the chaser moves); None once the inspection is complete."""
         if self._inspected():
             self.goal_face = None
+        elif self._all_seen():
+            pass                # everything seen, still slowing down for the handover: keep the goal
         elif self.goal_face is None or self.inspector.face_coverage[self.goal_face] >= 1.0:
             Rt = att.quat_to_matrix(self.sim.q_t)
             n = self.inspector.next_face(self._camera()[0], Rt)
@@ -420,8 +429,13 @@ class Docking6dofEnv(gym.Env):
         """Motion blur: turning too fast for the camera to make anything out."""
         return self.view_spin_max is not None and float(np.linalg.norm(self.sim.omega_c)) > self.view_spin_max
 
-    def _inspected(self):
+    def _all_seen(self):
         return (not self.inspect) or self.inspector.complete(self.inspect_required)
+
+    def _inspected(self):
+        """Inspection done: everything seen, and (with handover_speed) the chaser has slowed down."""
+        calm = self.handover_speed is None or float(np.linalg.norm(self.sim.vel)) < self.handover_speed
+        return self._all_seen() and calm
 
     def _cam_err(self):
         """[rad] Angle between where the camera looks and the target's centre. 0 = looking right at it."""
@@ -622,6 +636,16 @@ class Docking6dofEnv(gym.Env):
         worst = max(max(0.0, speed - t_glide) / t_glide, max(0.0, lateral - t_cone) / t_cone)
         if not in_zone:
             worst = 0.0                                   # outside the approach zone: no CaT
+        # inspecting: a speed limit near the target (CaT)
+        insp_speed = float(np.linalg.norm(self.sim.vel))
+        insp_viol = 0.0
+        if (self.inspect_speed_max is not None and self.inspect and not inspected
+                and np.linalg.norm(self.sim.pos) < self.inspect_speed_zone):
+            t_insp = self.cat_margin * self.inspect_speed_max
+            worst = max(worst, max(0.0, insp_speed - t_insp) / t_insp)
+            insp_viol = max(0.0, insp_speed - self.inspect_speed_max) / self.inspect_speed_max
+        if self.inspect_speed_max is not None:
+            costs["inspect_speed"] = float(insp_viol > 0)
         cat_delta = 0.0
         if worst > 0.0 and self.cat_p_max > 0.0:
             cat_delta = self.cat_min_p + (self.cat_p_max - self.cat_min_p)  * min(1.0, worst / self.cat_full_at)   
@@ -637,7 +661,7 @@ class Docking6dofEnv(gym.Env):
                              "inspect": inspect_bonus, "steady": steady},
                         "speed": speed,
             "costs": costs, 
-            "violations": {"cone": cone_viol, "glide": glide_viol}, 
+            "violations": {"cone": cone_viol, "glide": glide_viol, "inspect_speed": insp_viol}, 
             "cat_delta": cat_delta,
             "early_dock": early_dock,
             "coverage": self.inspector.coverage if self.inspect else 1.0,
