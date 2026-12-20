@@ -32,6 +32,13 @@ SEED0 = 70_000
 OUT = Path("results/inspect_dock")
 
 
+def env_kw(inspector: Path) -> dict:
+    """KW plus the inspector's own camera settings (motion blur), so it is judged by the rules it trained on."""
+    cfg = yaml.safe_load(open(inspector / "config.yaml"))
+    own = cfg.get("eval_env_kwargs", {})
+    return {**KW, **{k: own[k] for k in ("view_spin_max",) if k in own}}
+
+
 def load(run: Path, obs_dim: int, weights: str = "agent.pt") -> PPOAgent:
     cfg = yaml.safe_load(open(run / "config.yaml"))
     agent = PPOAgent(obs_dim, 6, cfg, "cpu")
@@ -85,7 +92,7 @@ def main():
     inspector, docker = load(a.inspector, 24, a.weights), load(a.docker, 20)
     rows = []
     for lo, hi in BANDS:
-        env = make_env("Docking6DoF-v0", spawn_min_deg=lo, spawn_cone_deg=hi, **KW)
+        env = make_env("Docking6DoF-v0", spawn_min_deg=lo, spawn_cone_deg=hi, **env_kw(a.inspector))
         for k in range(a.starts):
             rows.append({"band": f"{lo}-{hi}", "start": k, **episode(env, inspector, docker, SEED0 + k)})
     df = pd.DataFrame(rows)

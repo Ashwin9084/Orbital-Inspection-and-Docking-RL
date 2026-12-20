@@ -118,6 +118,8 @@ class Docking6dofEnv(gym.Env):
                                           #     (both: the state an inspector hands over to a docking agent)
         start_states: str = None,         # .npz of saved chaser states (pos, vel, q, omega; still target) to
         start_states_frac: float = 0.0,   #     start from, with this probability (e.g. an inspector's handovers)
+        view_spin_max: float = None,      # [rad/s] motion blur: the camera sees nothing while the chaser turns
+                                          #     faster than this (None = off)
         w_spin: float = 0.0,              # while inspecting: cost per rad/s of the chaser's spin, every step
         inspect_spin_max: float = None,   # [rad/s] inspection rules (None = off): while inspecting, turn no
         inspect_speed_max: float = None,  # [m/s]   faster than this and fly no faster than this. Enforced
@@ -154,6 +156,7 @@ class Docking6dofEnv(gym.Env):
         self.inspect_only = inspect and inspect_only
         self.inspect_spin_max, self.inspect_speed_max = inspect_spin_max, inspect_speed_max
         self.w_spin = w_spin
+        self.view_spin_max = view_spin_max
         self.inspect_full_at = inspect_full_at
         self.goal_face = None                 # face (index) the chaser is sent to look at; None = go and dock
         
@@ -398,6 +401,10 @@ class Docking6dofEnv(gym.Env):
         Rc = att.quat_to_matrix(s.q_c)
         return s.pos + Rc @ s.chaser_port_body, Rc @ s.chaser_port_axis
 
+    def _blurred(self):
+        """Motion blur: turning too fast for the camera to make anything out."""
+        return self.view_spin_max is not None and float(np.linalg.norm(self.sim.omega_c)) > self.view_spin_max
+
     def _inspected(self):
         return (not self.inspect) or self.inspector.complete(self.inspect_required)
 
@@ -493,7 +500,7 @@ class Docking6dofEnv(gym.Env):
         ## inspection after stepping
         was_inspected = self._inspected()
         new_points = 0
-        if self.inspect:
+        if self.inspect and not self._blurred():
             new_points = self.inspector.update(*self._camera(), att.quat_to_matrix(self.sim.q_t))
         inspected = self._inspected()
         prev_goal = self.goal_face

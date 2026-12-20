@@ -152,7 +152,7 @@ def main():
     lo, hi = map(float, a.band.split("-"))
 
     def make():
-        return make_env("Docking6DoF-v0", spawn_min_deg=lo, spawn_cone_deg=hi, **E.KW)
+        return make_env("Docking6DoF-v0", spawn_min_deg=lo, spawn_cone_deg=hi, **E.env_kw(a.inspector))
 
     for seed in range(a.seed, a.seed + 100):
         if run(make(), inspector, docker, seed)[0] == "DOCKED":

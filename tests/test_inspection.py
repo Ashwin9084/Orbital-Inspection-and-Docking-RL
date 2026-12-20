@@ -284,3 +284,17 @@ def test_spin_cost_only_while_inspecting():
     env.inspector.seen[:] = True
     _, _, _, _, info = env.step(ZERO)
     assert info["reward_terms"]["spin"] == 0.0
+
+
+def test_motion_blur_sees_nothing():
+    env = Docking6dofEnv(inspect=True, inspect_only=True, view_spin_max=0.05)
+    env.reset(seed=0)
+    env.inspector.reset()
+    G = att.quat_to_matrix(Q_DOCK)
+    pos = env.sim.target_port_body + G @ np.array([-8.0, 0, 0]) - G @ env.sim.chaser_port_body
+    env.sim.set_state(pos, np.zeros(3), Q_DOCK, [0.0, 0.0, 0.2], inertial=False)     # looking at it, but spinning
+    _, _, _, _, info = env.step(ZERO)
+    assert info["coverage"] == 0.0
+    env.sim.set_state(pos, np.zeros(3), Q_DOCK, np.zeros(3), inertial=False)        # steady
+    _, _, _, _, info = env.step(ZERO)
+    assert np.isclose(info["coverage"], 1 / 6)
