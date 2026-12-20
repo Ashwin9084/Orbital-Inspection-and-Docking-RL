@@ -88,16 +88,21 @@ def main():
     p.add_argument("--weights", default="agent.pt")
     p.add_argument("--starts", type=int, default=50)
     p.add_argument("--docker", type=Path, default=DOCKER, help="docking agent run (20 observation numbers)")
+    p.add_argument("--view-spin-max", type=float, default=None, help="override the motion-blur limit [rad/s]")
     a = p.parse_args()
     inspector, docker = load(a.inspector, 24, a.weights), load(a.docker, 20)
     rows = []
+    kw = env_kw(a.inspector)
+    if a.view_spin_max is not None:
+        kw["view_spin_max"] = a.view_spin_max
     for lo, hi in BANDS:
-        env = make_env("Docking6DoF-v0", spawn_min_deg=lo, spawn_cone_deg=hi, **env_kw(a.inspector))
+        env = make_env("Docking6DoF-v0", spawn_min_deg=lo, spawn_cone_deg=hi, **kw)
         for k in range(a.starts):
             rows.append({"band": f"{lo}-{hi}", "start": k, **episode(env, inspector, docker, SEED0 + k)})
     df = pd.DataFrame(rows)
     OUT.mkdir(parents=True, exist_ok=True)
-    df.to_csv(OUT / f"{a.inspector.name}_{a.weights[:-3]}__{a.docker.name}.csv", index=False)
+    blur = "" if a.view_spin_max is None else f"__blur{a.view_spin_max:g}"
+    df.to_csv(OUT / f"{a.inspector.name}_{a.weights[:-3]}__{a.docker.name}{blur}.csv", index=False)
     g = df.groupby("band", sort=False)
     print(pd.DataFrame({
         "inspected": g.phase.apply(lambda s: (s == "dock").mean()),
