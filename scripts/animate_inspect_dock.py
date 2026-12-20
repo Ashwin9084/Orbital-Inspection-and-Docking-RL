@@ -33,6 +33,7 @@ INSPECT = (120, 60, 200)                    # purple: the inspector
 DOCK = (37, 125, 224)                       # blue: the docking agent (PPO + CaT)
 TRAIL_INSPECT, TRAIL_DOCK = (0.80, 0.62, 1.0, 1.0), (0.45, 0.78, 1.0, 1.0)   # light, to show on black
 DOCK_LABEL = "PPO + CaT"
+INSPECT_LABEL = "PPO"
 SEEN, UNSEEN = (0.15, 0.80, 0.35, 1.0), (0.80, 0.80, 0.85, 1.0)
 
 
@@ -126,7 +127,7 @@ def panel(frames, st, title_l, title_r):
     d.text((10, 8), title_l, fill=(235, 235, 240), font=F_TITLE)
     d.text((W + 10, 8), title_r, fill=(235, 235, 240), font=F_TITLE)
     col = INSPECT if phase == "inspect" else DOCK
-    who = "INSPECTING  (inspector: PPO)" if phase == "inspect" else f"DOCKING  (docking agent: {DOCK_LABEL})"
+    who = f"INSPECTING  (inspector: {INSPECT_LABEL})" if phase == "inspect" else f"DOCKING  (docking agent: {DOCK_LABEL})"
     d.text((10, H + 8), who, fill=col, font=F_TITLE)
     d.text((10, H + 32), f"t = {t // 60:2d} min {t % 60:02d} s    surface seen {100 * cov:5.1f} %", fill=(25, 25, 25), font=F_TEXT)
     if outcome:
@@ -143,8 +144,10 @@ def main():
     p.add_argument("--dock-label", default="PPO + CaT", help="docking agent's name in the status bar")
     p.add_argument("--out", required=True)
     a = p.parse_args()
-    global DOCK_LABEL
+    global DOCK_LABEL, INSPECT_LABEL
     DOCK_LABEL = a.dock_label
+    name = a.inspector.name
+    INSPECT_LABEL = "PPO + SCoCaT" if "scocat" in name else "PPO + CaT" if "cat" in name else "PPO"
     inspector, docker = E.load(a.inspector, 24), E.load(a.docker, 20)
     lo, hi = map(float, a.band.split("-"))
 
