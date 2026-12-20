@@ -286,3 +286,12 @@ def test_inspector_curriculum_ramps_the_required_coverage_from_15_percent():
     assert b.inspect_only and np.isclose(b.inspect_required, 0.15) and b.spawn_dist == (30.0, 50.0)
     env.set_difficulty(1.0)
     assert b.inspect_required == 1.0
+
+
+def test_auto_point_keeps_the_camera_on_the_target_and_still():
+    env = Docking6dofEnv(inspect=True, inspect_only=True, auto_point=True, spawn_dist=(30.0, 50.0), view_dist=12.0)
+    env.reset(seed=0)
+    for t in range(300):                                 # the agent asks for a hard spin: ignored
+        env.step(np.r_[0.0, 0.0, 0.0, 1.0, 1.0, 1.0].astype(np.float32))
+    assert np.degrees(env._cam_err()) < 2.0
+    assert np.linalg.norm(env.sim.omega_c) < 0.05        # under the blur limit

@@ -120,6 +120,10 @@ class Docking6dofEnv(gym.Env):
         start_states_frac: float = 0.0,   #     start from, with this probability (e.g. an inspector's handovers)
         view_spin_max: float = None,      # [rad/s] motion blur: the camera sees nothing while the chaser turns
                                           #     faster than this (None = off)
+        auto_point: bool = False,         # while inspecting: a pointing controller, not the agent, turns the
+                                          #     chaser (camera on the target, slowly); the agent only translates
+        point_rate: float = 0.04,         # [rad/s] the pointing controller's top turn rate
+        point_gain: float = 8.0,          # rate-loop gain (torque fraction per rad/s of rate error)
         w_steady: float = 0.0,            # while inspecting: reward per rad/s of spin removed (telescopes, so
                                           #     it pays at most the spin there was; 0 = off)
         inspect_only: bool = False,       # True: the episode is the inspection alone: it succeeds when the
@@ -152,6 +156,7 @@ class Docking6dofEnv(gym.Env):
         self.start_states_frac = start_states_frac
         self.inspect_only = inspect and inspect_only
         self.w_steady = w_steady
+        self.auto_point, self.point_rate, self.point_gain = auto_point, point_rate, point_gain
         self.prev_spin = 0.0
         self.view_spin_max = view_spin_max
         self.goal_face = None                 # face (index) the chaser is sent to look at; None = go and dock
@@ -397,6 +402,20 @@ class Docking6dofEnv(gym.Env):
         Rc = att.quat_to_matrix(s.q_c)
         return s.pos + Rc @ s.chaser_port_body, Rc @ s.chaser_port_axis
 
+    def _point_torque(self):
+        """Pointing controller: turn the camera axis towards the target centre at up to point_rate,
+        with no roll about the camera axis. Returns the torque action (3, in [-1, 1], body frame)."""
+        s = self.sim
+        Rc = att.quat_to_matrix(s.q_c)
+        c, _ = self._camera()
+        d = Rc.T @ (-c / max(np.linalg.norm(c), 1e-9))           # target direction, body frame
+        axis = s.chaser_port_axis / np.linalg.norm(s.chaser_port_axis)
+        e = np.cross(axis, d)                                    # turn axis * sin(error)
+        ang = np.arctan2(np.linalg.norm(e), axis @ d)
+        n = e / np.linalg.norm(e) if np.linalg.norm(e) > 1e-9 else np.zeros(3)
+        w_des = n * min(self.point_rate, 0.5 * ang)
+        return np.clip(self.point_gain * (w_des - s.omega_c), -1.0, 1.0)
+
     def _blurred(self):
         """Motion blur: turning too fast for the camera to make anything out."""
         return self.view_spin_max is not None and float(np.linalg.norm(self.sim.omega_c)) > self.view_spin_max
@@ -489,6 +508,8 @@ class Docking6dofEnv(gym.Env):
     # ------------------------------------------------------------------ step (stage 1: physics only)
     def step(self, action):
         a = np.clip(np.asarray(action, dtype=np.float64), -1.0, 1.0)   # never trust the agent
+        if self.auto_point and self.inspect and not self._inspected():
+            a[3:] = self._point_torque()        # inspecting: the controller turns, the agent only translates
         force = a[:3] * self.u_max * self.sim.chaser_mass                # [N], chaser body frame
         torque = a[3:] * self.tau_max                                    # [N m], chaser body frame
         r_prev, _ = self._rel_port()
