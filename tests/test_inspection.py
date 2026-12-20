@@ -272,3 +272,15 @@ def test_inspector_curriculum_ramps_cat():
     assert b.inspect_only and b.cat_p_max == 0.0 and b.spawn_dist == (30.0, 50.0)
     env.set_difficulty(1.0)
     assert b.cat_p_max == 0.5
+
+
+def test_spin_cost_only_while_inspecting():
+    env = Docking6dofEnv(inspect=True, inspect_only=True, w_spin=0.1)
+    env.reset(seed=0)
+    env.inspector.reset()
+    env.sim.set_state([0.0, -20.0, 0.0], np.zeros(3), Q_DOCK, [0.0, 0.0, 0.2], inertial=False)
+    _, _, _, _, info = env.step(ZERO)
+    assert np.isclose(info["reward_terms"]["spin"], -0.1 * np.linalg.norm(env.sim.omega_c), rtol=0.05)
+    env.inspector.seen[:] = True
+    _, _, _, _, info = env.step(ZERO)
+    assert info["reward_terms"]["spin"] == 0.0

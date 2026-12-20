@@ -118,6 +118,7 @@ class Docking6dofEnv(gym.Env):
                                           #     (both: the state an inspector hands over to a docking agent)
         start_states: str = None,         # .npz of saved chaser states (pos, vel, q, omega; still target) to
         start_states_frac: float = 0.0,   #     start from, with this probability (e.g. an inspector's handovers)
+        w_spin: float = 0.0,              # while inspecting: cost per rad/s of the chaser's spin, every step
         inspect_spin_max: float = None,   # [rad/s] inspection rules (None = off): while inspecting, turn no
         inspect_speed_max: float = None,  # [m/s]   faster than this and fly no faster than this. Enforced
         inspect_full_at: float = 2.0,     #         by CaT (cat_p_max, cat_margin); full strength at a
@@ -152,6 +153,7 @@ class Docking6dofEnv(gym.Env):
         self.start_states_frac = start_states_frac
         self.inspect_only = inspect and inspect_only
         self.inspect_spin_max, self.inspect_speed_max = inspect_spin_max, inspect_speed_max
+        self.w_spin = w_spin
         self.inspect_full_at = inspect_full_at
         self.goal_face = None                 # face (index) the chaser is sent to look at; None = go and dock
         
@@ -566,7 +568,9 @@ class Docking6dofEnv(gym.Env):
             
         ## time penalty
         time_pen = -self.w_time
-        reward = float(progress + att_progress + fuel_pen + torque_pen + time_pen + inspect_bonus + terminal)        
+        # while inspecting: cost per rad/s of the chaser's spin, every step (0 = off; stage 1 unchanged)
+        spin_pen = -self.w_spin * float(np.linalg.norm(self.sim.omega_c)) if (self.inspect and not was_inspected) else 0.0
+        reward = float(progress + att_progress + fuel_pen + torque_pen + time_pen + inspect_bonus + spin_pen + terminal)
         terminated = success or crash or out_of_bounds or early_dock   # an early dock ends it, no bonus
         truncated = (self.steps >= self.max_steps) and not terminated
 
@@ -616,7 +620,7 @@ class Docking6dofEnv(gym.Env):
             "err_deg": float(np.degrees(err)), "spin": spin, "fuel": self.fuel,
             "reward_terms": {"progress": progress, "att_progress": att_progress, "fuel": fuel_pen,
                              "torque": torque_pen, "terminal": terminal,
-                             "inspect": inspect_bonus},
+                             "inspect": inspect_bonus, "spin": spin_pen},
                         "speed": speed,
             "costs": costs, 
             "violations": {"cone": cone_viol, "glide": glide_viol}, 
